@@ -22,6 +22,7 @@
 #include "../fieldset.h"
 #include "packet.h"
 #include "validate.h"
+#include "../../lib/util.h"
 
 #define ICMP_SMALLEST_SIZE 5
 #define ICMP_TIMXCEED_UNREACH_HEADER_SIZE 8
@@ -38,11 +39,14 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
                                     __attribute__((unused)) port_h_t dst_port,
                                     __attribute__((unused)) void **arg_ptr)
 {
+    //reserve space for buffer
     memset(buf, 0, MAX_PACKET_SIZE);
 
+    //write ethernet header to buffer with src and dst mac
     struct ether_header *eth_header = (struct ether_header *)buf;
     make_eth_header(eth_header, src, gw);
 
+    // write ip and icmp header to buffer
     struct ip *ip_header = (struct ip *)(&eth_header[1]);
     uint16_t len = htons(sizeof(struct ip) + sizeof(struct icmp) - 8);
     make_ip_header(ip_header, IPPROTO_ICMP, len);
@@ -51,6 +55,13 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
     make_icmp_header(icmp_header);
 
     return EXIT_SUCCESS;
+}
+
+void modify_eth_header(struct ether_header *ethh, UNUSED ipaddr_n_t dst_ip, UNUSED int probe_num)
+{
+    macaddr_t *dst_mac;
+    parse_mac(dst_mac, "52:54:00:12:35:02");
+    memcpy(ethh->ether_dhost, dst_mac, ETHER_ADDR_LEN);
 }
 
 static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
@@ -63,6 +74,15 @@ static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
     struct icmp *icmp_header = (struct icmp *)(&ip_header[1]);
     struct icmp_payload_for_rtt *payload =
             (struct icmp_payload_for_rtt *)(((char *)icmp_header) + 8);
+
+    //modify dst mac
+    //modify_eth_header(eth_header, dst_ip, probe_num);
+    //macaddr_t *dst_mac[MAC_ADDR_LEN_BYTES];
+    char *macStr = "52:54:00:12:35:02";
+    parse_mac(eth_header->ether_dhost, macStr);
+    //for(int i=0;i++;i<6){
+    //    eth_header->ether_dhost[i] = dst_mac[i];
+    //}
 
     uint16_t icmp_idnum = validation[1] & 0xFFFF;
     uint16_t icmp_seqnum = validation[2] & 0xFFFF;
