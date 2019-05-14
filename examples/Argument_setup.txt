@@ -1,0 +1,9 @@
+--probe-module=icmp_echoscan_sweeproutes
+--output-file=results.csv
+--output-fields="seq,saddr,type,dst-raw,eth_sent_dst"
+--output-module=csv
+--gateway-mac=00:00:00:00:00:00
+--whitelist-file=/home/home2/home2/bu/zmap/conf/whitelist.conf
+--probe-args=/home/home2/home2/bu/zmap/examples/routes/test_routes.csv
+--probes=10
+--output-filter=""
