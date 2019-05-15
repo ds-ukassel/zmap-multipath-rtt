@@ -21,5 +21,8 @@
 
 int csv_find_index(char *header, const char **names, size_t names_len);
 char *csv_get_index(char *row, size_t idx);
+char **split_on_unescaped_newlines(const char *txt);
+int num_lines(const char *txt);
+char **parse_csv( const char *line );
 
 #endif
