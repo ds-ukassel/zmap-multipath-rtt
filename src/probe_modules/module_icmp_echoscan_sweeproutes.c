@@ -178,10 +178,7 @@ __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED s
     struct ether_header *eth_header = (struct ether_header *)buf;
     struct ip *ip_header = (struct ip *)(buf + sizeof(struct ether_header));
     struct icmp *icmp_header = (struct icmp *)(buf
-            + sizeof(struct ether_header)
-            + sizeof(struct ip));
-    //struct icmp_payload_for_rtt *payload = (struct icmp_payload_for_rtt *)(buf
-    //        + sizeof(struct ether_header) + sizeof(struct ip) + 8);
+            + sizeof(struct ether_header) + sizeof(struct ip));
     struct icmp_payload_for_rtt *payload =
             (struct icmp_payload_for_rtt *)(((char *)icmp_header) + sizeof(icmp_header));
 
@@ -198,8 +195,6 @@ __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED s
     parse_mac(eth_header->ether_dhost, dst_macStr);
     //put dst mac into payload
     parse_mac(payload->ether_dhost, dst_macStr);
-    //payload->ether_dhost[0] = (uint8_t)15;
-
 
     uint16_t icmp_idnum = validation[1] & 0xFFFF;
     uint16_t icmp_seqnum = validation[2] & 0xFFFF;
@@ -208,9 +203,7 @@ __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED s
     ip_header->ip_src.s_addr = src_ip;
     ip_header->ip_dst.s_addr = dst_ip;
     ip_header->ip_ttl = ttl;
-    int a = (int)(sizeof(struct ether_header) + sizeof(struct ip)
-            + sizeof(struct icmp) + sizeof(struct icmp_payload_for_rtt));
-    ip_header->ip_len = htons(48);
+    ip_header->ip_len = htons((int)(sizeof(struct icmp) + sizeof(struct icmp_payload_for_rtt)));
 
     icmp_header->icmp_id = icmp_idnum;
     icmp_header->icmp_seq = icmp_seqnum;
