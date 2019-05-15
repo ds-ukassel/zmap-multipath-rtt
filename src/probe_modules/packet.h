@@ -236,4 +236,7 @@ void fs_add_null_icmp(fieldset_t *fs);
 
 void fs_populate_icmp_from_iphdr(struct ip *ip, size_t len, fieldset_t *fs);
 
+// Note: caller must free return value
+char *make_eth_str(uint8_t* eth_addr);
+
 #endif
