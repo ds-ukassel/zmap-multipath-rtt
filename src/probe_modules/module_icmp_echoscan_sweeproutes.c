@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <string.h>
 #include <sys/time.h>
+#include <utility.h>
 
 #include "../../lib/includes.h"
 #include "probe_modules.h"
@@ -23,17 +24,128 @@
 #include "packet.h"
 #include "validate.h"
 #include "../../lib/util.h"
+#include "../../lib/hashmap.h"
+#include "logger.h"
+#include "../../lib/xalloc.h"
+#include "../../lib/csv.h"
 
 #define ICMP_SMALLEST_SIZE 5
 #define ICMP_TIMXCEED_UNREACH_HEADER_SIZE 8
 
 probe_module_t module_icmp_echoscan_sweeproutes;
+static map_t mymap;
+static char* macs_array[2048][128];
 
 struct icmp_payload_for_rtt {
     uint32_t sent_tv_sec;
     uint32_t sent_tv_usec;
     ipaddr_n_t dst;
+    uint8_t ether_dhost[6];	/* destination eth addr	*/
 };
+
+__attribute__((optimize(0))) int pd(const char** val, const int k) {
+    char** u = val;
+    int h = 0;
+    char* t = val[0];
+    for(int i=0;val[i] != '\0'; i+=1){
+        h += 1;
+    }
+
+
+    return 0;
+}
+
+__attribute__((optimize(0))) int check_macs(const char** macs){
+    char* a = macs[0];
+    char* b = macs[1];
+    return 0;
+}
+
+__attribute__((optimize(0)))int line_length(const char** line){
+    int l = 0;
+    for(int i=0;line[i] != '\0'; i+=1){
+        l += 1;
+    }
+    return l;
+}
+
+__attribute__((optimize(0)))int check_map(map_t mymap){
+    char** macs;
+    hashmap_get(mymap, "127.0.0.1", &macs);
+    int hmb = sizeof(macs);
+    int smt = line_length(macs);
+    char* m1 = macs[1];
+    return 0;
+}
+
+__attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
+{
+    char *args;
+    unsigned int n;
+    char *routes_csv;
+
+    mymap = hashmap_new();
+
+    FILE *inp;
+
+    if (!(conf->probe_args && strlen(conf->probe_args) > 0))
+        return (0);
+
+    args = strdup(conf->probe_args);
+    if (!args)
+        exit(1);
+
+    // open route file
+    inp = fopen(args, "rb");
+    if (!inp) {
+        free(args);
+        free(routes_csv);
+        log_fatal("udp", "could not open route data file '%s'\n",
+                  args);
+
+    }
+
+    //read file containing <IP Address>, <MAC 1>, ... , <MAC N>
+    //free(routes_csv);
+    //ToDo: What Size will be sufficient?
+    routes_csv = xmalloc(2048*2*2*2);
+    fread(routes_csv, 1, 2048*2*2*2, inp);
+    fclose(inp);
+
+    //get lines from raw csv
+    char **lines = split_on_unescaped_newlines(routes_csv);
+    int nLines = num_lines(routes_csv);
+
+    //////////////////////////////
+    /// parse csv into 2d-array //
+    //////////////////////////////
+
+    //allocate memory for 2d array representation of the csv
+    //ToDo: Is this done right?
+    char ***parsed = malloc(nLines * sizeof(char**[128]));
+
+    for(int i=0;i<nLines;i+=1){
+        parsed[i] = parse_csv(lines[i]);
+        char** v = parsed[i];
+        int k = sizeof(*parsed[i]);
+        k+=1;
+        pd(parsed[i], k);
+    }
+
+    for(int line=0; line<nLines;line+=1){
+        int len = line_length(parsed[line]);
+        for(int column=1;column<len;column+=1){
+            macs_array[line][column-1] = parsed[line][column];
+        }
+        macs_array[line][len-1] = NULL;
+        check_macs(parsed[line]);
+        hashmap_put(mymap, parsed[line][0], macs_array[line]);
+    }
+
+    free(args);
+    //free(parsed);
+    return EXIT_SUCCESS;
+}
 
 static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
                                     __attribute__((unused)) port_h_t dst_port,
@@ -57,32 +169,37 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
     return EXIT_SUCCESS;
 }
 
-void modify_eth_header(struct ether_header *ethh, UNUSED ipaddr_n_t dst_ip, UNUSED int probe_num)
-{
-    macaddr_t *dst_mac;
-    parse_mac(dst_mac, "52:54:00:12:35:02");
-    memcpy(ethh->ether_dhost, dst_mac, ETHER_ADDR_LEN);
-}
 
-static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
+__attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
                                  ipaddr_n_t src_ip, ipaddr_n_t dst_ip, uint8_t ttl,
                                  uint32_t *validation, UNUSED int probe_num,
                                  UNUSED void *arg)
 {
     struct ether_header *eth_header = (struct ether_header *)buf;
-    struct ip *ip_header = (struct ip *)(&eth_header[1]);
-    struct icmp *icmp_header = (struct icmp *)(&ip_header[1]);
-    struct icmp_payload_for_rtt *payload =
-            (struct icmp_payload_for_rtt *)(((char *)icmp_header) + 8);
+    struct ip *ip_header = (struct ip *)(buf + sizeof(struct ether_header));
+    struct icmp *icmp_header = (struct icmp *)(buf
+            + sizeof(struct ether_header)
+            + sizeof(struct ip));
+    struct icmp_payload_for_rtt *payload = (struct icmp_payload_for_rtt *)(buf
+            + sizeof(struct ether_header) + sizeof(struct ip) + 8);
+    //struct icmp_payload_for_rtt *payload =
+    //        (struct icmp_payload_for_rtt *)(((char *)icmp_header) + sizeof(icmp_header));
+
+    //lookup mac addresses
+    char** macs;
+    hashmap_get(mymap, make_ip_str(dst_ip), &macs);
+    int num_macs = line_length(macs);
+
+    //select mac address from mac address list based on probe num
+    int pos = probe_num % num_macs;
+    char* dst_macStr = macs[pos];
 
     //modify dst mac
-    //modify_eth_header(eth_header, dst_ip, probe_num);
-    //macaddr_t *dst_mac[MAC_ADDR_LEN_BYTES];
-    char *macStr = "52:54:00:12:35:02";
-    parse_mac(eth_header->ether_dhost, macStr);
-    //for(int i=0;i++;i<6){
-    //    eth_header->ether_dhost[i] = dst_mac[i];
-    //}
+    parse_mac(eth_header->ether_dhost, dst_macStr);
+    //put dst mac into payload
+    parse_mac(payload->ether_dhost, dst_macStr);
+    //payload->ether_dhost[0] = (uint8_t)15;
+
 
     uint16_t icmp_idnum = validation[1] & 0xFFFF;
     uint16_t icmp_seqnum = validation[2] & 0xFFFF;
@@ -91,6 +208,9 @@ static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
     ip_header->ip_src.s_addr = src_ip;
     ip_header->ip_dst.s_addr = dst_ip;
     ip_header->ip_ttl = ttl;
+    int a = (int)(sizeof(struct ether_header) + sizeof(struct ip)
+            + sizeof(struct icmp) + sizeof(struct icmp_payload_for_rtt));
+    ip_header->ip_len = htons(48);
 
     icmp_header->icmp_id = icmp_idnum;
     icmp_header->icmp_seq = icmp_seqnum;
@@ -176,25 +296,30 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
     return 1;
 }
 
-static void icmp_echo_process_packet(const u_char *packet,
+__attribute__((optimize(0)))static void icmp_echo_process_packet(const u_char *packet,
                                      __attribute__((unused)) uint32_t len,
                                      fieldset_t *fs,
                                      __attribute__((unused))
                                      uint32_t *validation)
 {
     struct ip *ip_hdr = (struct ip *)&packet[sizeof(struct ether_header)];
+
     struct icmp *icmp_hdr =
             (struct icmp *)((char *)ip_hdr + 4 * ip_hdr->ip_hl);
+    struct icmp_payload_for_rtt *payload =
+            (struct icmp_payload_for_rtt *)(((char *)icmp_hdr) + 8);
+    struct ether_header *eth_header = (struct ether_header *) &packet;
+    fs_add_string(fs, "eth_sent_dst", make_eth_str(payload->ether_dhost), 1);
+
     fs_add_uint64(fs, "type", icmp_hdr->icmp_type);
     fs_add_uint64(fs, "code", icmp_hdr->icmp_code);
     fs_add_uint64(fs, "icmp_id", ntohs(icmp_hdr->icmp_id));
     fs_add_uint64(fs, "seq", ntohs(icmp_hdr->icmp_seq));
 
-    struct icmp_payload_for_rtt *payload =
-            (struct icmp_payload_for_rtt *)(((char *)icmp_hdr) + 8);
+
     fs_add_uint64(fs, "sent_timestamp_ts", (uint64_t)payload->sent_tv_sec);
     fs_add_uint64(fs, "sent_timestamp_us", (uint64_t)payload->sent_tv_usec);
-    fs_add_uint64(fs, "dst_raw", (uint64_t)payload->dst);
+    fs_add_uint64(fs, "dst-raw", (uint64_t)payload->dst);
 
     switch (icmp_hdr->icmp_type) {
         case ICMP_ECHOREPLY:
@@ -225,6 +350,9 @@ static void icmp_echo_process_packet(const u_char *packet,
 }
 
 static fielddef_t fields[] = {
+        {.name = "eth_sent_dst",
+                .type = "string",
+                .desc = "the ethernet destination the packet was sent to"},
         {.name = "type", .type = "int", .desc = "icmp message type"},
         {.name = "code", .type = "int", .desc = "icmp message sub type code"},
         {.name = "icmp_id", .type = "int", .desc = "icmp id number"},
@@ -245,12 +373,15 @@ static fielddef_t fields[] = {
                 .type = "int",
                 .desc = "did probe module classify response as success"}};
 
+
 probe_module_t module_icmp_echoscan_sweeproutes = {
         .name = "icmp_echoscan_sweeproutes",
-        .packet_length = 62,
+        .packet_length = sizeof(struct ether_header) + sizeof(struct ip) + sizeof(struct icmp)
+                + sizeof(struct icmp_payload_for_rtt),
         .pcap_filter = "icmp and icmp[0]!=8",
         .pcap_snaplen = 96,
         .port_args = 0,
+        .global_initialize = &icmp_global_initialize,
         .thread_initialize = &icmp_echo_init_perthread,
         .make_packet = &icmp_echo_make_packet,
         .print_packet = &icmp_echo_print_packet,
@@ -259,4 +390,4 @@ probe_module_t module_icmp_echoscan_sweeproutes = {
         .close = NULL,
         .output_type = OUTPUT_TYPE_STATIC,
         .fields = fields,
-        .numfields = 9};
+        .numfields = 10};
