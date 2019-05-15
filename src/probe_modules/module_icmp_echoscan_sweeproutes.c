@@ -180,10 +180,10 @@ __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED s
     struct icmp *icmp_header = (struct icmp *)(buf
             + sizeof(struct ether_header)
             + sizeof(struct ip));
-    struct icmp_payload_for_rtt *payload = (struct icmp_payload_for_rtt *)(buf
-            + sizeof(struct ether_header) + sizeof(struct ip) + 8);
-    //struct icmp_payload_for_rtt *payload =
-    //        (struct icmp_payload_for_rtt *)(((char *)icmp_header) + sizeof(icmp_header));
+    //struct icmp_payload_for_rtt *payload = (struct icmp_payload_for_rtt *)(buf
+    //        + sizeof(struct ether_header) + sizeof(struct ip) + 8);
+    struct icmp_payload_for_rtt *payload =
+            (struct icmp_payload_for_rtt *)(((char *)icmp_header) + sizeof(icmp_header));
 
     //lookup mac addresses
     char** macs;
