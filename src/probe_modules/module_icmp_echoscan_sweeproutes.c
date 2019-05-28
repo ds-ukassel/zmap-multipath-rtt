@@ -108,8 +108,8 @@ __attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
     //read file containing <IP Address>, <MAC 1>, ... , <MAC N>
     //free(routes_csv);
     //ToDo: What Size will be sufficient?
-    routes_csv = xmalloc(2048*2*2*2);
-    fread(routes_csv, 1, 2048*2*2*2, inp);
+    routes_csv = xmalloc(536870912);
+    fread(routes_csv, 1, 536870912, inp);
     fclose(inp);
 
     //get lines from raw csv
@@ -122,7 +122,7 @@ __attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
 
     //allocate memory for 2d array representation of the csv
     //ToDo: Is this done right?
-    char ***parsed = malloc(nLines * sizeof(char**[128]));
+    char ***parsed = malloc(nLines * sizeof(char**[256]));
 
     for(int i=0;i<nLines;i+=1){
         parsed[i] = parse_csv(lines[i]);
