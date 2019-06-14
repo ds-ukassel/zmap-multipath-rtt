@@ -171,20 +171,29 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
 
 
 __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
-                                 ipaddr_n_t src_ip, ipaddr_n_t dst_ip, uint8_t ttl,
-                                 uint32_t *validation, UNUSED int probe_num,
-                                 UNUSED void *arg)
+                                                             ipaddr_n_t src_ip, ipaddr_n_t dst_ip, uint8_t ttl,
+                                                             uint32_t *validation, UNUSED int probe_num,
+                                                             UNUSED void *arg)
 {
     struct ether_header *eth_header = (struct ether_header *)buf;
     struct ip *ip_header = (struct ip *)(buf + sizeof(struct ether_header));
     struct icmp *icmp_header = (struct icmp *)(buf
-            + sizeof(struct ether_header) + sizeof(struct ip));
+                                               + sizeof(struct ether_header) + sizeof(struct ip));
     struct icmp_payload_for_rtt *payload =
             (struct icmp_payload_for_rtt *)(((char *)icmp_header) + sizeof(icmp_header));
 
     //lookup mac addresses
     char** macs;
-    hashmap_get(mymap, make_ip_str(dst_ip), &macs);
+    //lookup macs for prefix
+    char* ip_str = make_ip_str(dst_ip);
+    char* last_sep = strrchr(ip_str, '.');
+    size_t len = last_sep - ip_str;
+    char* prefix = (char*)malloc(sizeof(char)*len+1);
+    strncpy(prefix, ip_str, len);
+    prefix[len] = '\0';
+    hashmap_get(mymap, prefix, &macs);
+    free(ip_str);
+    free(prefix);
     int num_macs = line_length(macs);
 
     //select mac address from mac address list based on probe num
@@ -290,10 +299,10 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
 }
 
 __attribute__((optimize(0)))static void icmp_echo_process_packet(const u_char *packet,
-                                     __attribute__((unused)) uint32_t len,
-                                     fieldset_t *fs,
-                                     __attribute__((unused))
-                                     uint32_t *validation)
+                                                                 __attribute__((unused)) uint32_t len,
+                                                                 fieldset_t *fs,
+                                                                 __attribute__((unused))
+                                                                 uint32_t *validation)
 {
     struct ip *ip_hdr = (struct ip *)&packet[sizeof(struct ether_header)];
 
@@ -370,7 +379,7 @@ static fielddef_t fields[] = {
 probe_module_t module_icmp_echoscan_sweeproutes = {
         .name = "icmp_echoscan_sweeproutes",
         .packet_length = sizeof(struct ether_header) + sizeof(struct ip) + sizeof(struct icmp)
-                + sizeof(struct icmp_payload_for_rtt),
+                         + sizeof(struct icmp_payload_for_rtt),
         .pcap_filter = "icmp and icmp[0]!=8",
         .pcap_snaplen = 96,
         .port_args = 0,
