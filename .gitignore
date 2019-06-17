@@ -37,3 +37,5 @@ _CPack_Packages/*
 src/ztests
 
 ZMAP\.cbp
+
+*.ggo

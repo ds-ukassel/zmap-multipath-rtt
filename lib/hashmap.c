@@ -286,7 +286,7 @@ hashmap_put(map_t in, char* key, any_t value){
 /*
  * Get your pointer out of the hashmap with a key
  */
-__attribute__((optimize(0)))int hashmap_get(map_t in, char* key, any_t *arg){
+int hashmap_get(map_t in, char* key, any_t *arg){
     int curr;
     int i;
     hashmap_map* m;

@@ -43,25 +43,7 @@ struct icmp_payload_for_rtt {
     uint8_t ether_dhost[6];	/* destination eth addr	*/
 };
 
-__attribute__((optimize(0))) int pd(const char** val, const int k) {
-    char** u = val;
-    int h = 0;
-    char* t = val[0];
-    for(int i=0;val[i] != '\0'; i+=1){
-        h += 1;
-    }
-
-
-    return 0;
-}
-
-__attribute__((optimize(0))) int check_macs(const char** macs){
-    char* a = macs[0];
-    char* b = macs[1];
-    return 0;
-}
-
-__attribute__((optimize(0)))int line_length(const char** line){
+int line_length(const char** line){
     int l = 0;
     for(int i=0;line[i] != '\0'; i+=1){
         l += 1;
@@ -69,16 +51,7 @@ __attribute__((optimize(0)))int line_length(const char** line){
     return l;
 }
 
-__attribute__((optimize(0)))int check_map(map_t mymap){
-    char** macs;
-    hashmap_get(mymap, "127.0.0.1", &macs);
-    int hmb = sizeof(macs);
-    int smt = line_length(macs);
-    char* m1 = macs[1];
-    return 0;
-}
-
-__attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
+int icmp_global_initialize(struct state_conf *conf)
 {
     char *args;
     unsigned int n;
@@ -126,10 +99,6 @@ __attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
 
     for(int i=0;i<nLines;i+=1){
         parsed[i] = parse_csv(lines[i]);
-        char** v = parsed[i];
-        int k = sizeof(*parsed[i]);
-        k+=1;
-        pd(parsed[i], k);
     }
 
     for(int line=0; line<nLines;line+=1){
@@ -138,7 +107,6 @@ __attribute__((optimize(0)))int icmp_global_initialize(struct state_conf *conf)
             macs_array[line][column-1] = parsed[line][column];
         }
         macs_array[line][len-1] = NULL;
-        check_macs(parsed[line]);
         hashmap_put(mymap, parsed[line][0], macs_array[line]);
     }
 
@@ -170,7 +138,7 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
 }
 
 
-__attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
+static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
                                                              ipaddr_n_t src_ip, ipaddr_n_t dst_ip, uint8_t ttl,
                                                              uint32_t *validation, UNUSED int probe_num,
                                                              UNUSED void *arg)
@@ -298,7 +266,7 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
     return 1;
 }
 
-__attribute__((optimize(0)))static void icmp_echo_process_packet(const u_char *packet,
+static void icmp_echo_process_packet(const u_char *packet,
                                                                  __attribute__((unused)) uint32_t len,
                                                                  fieldset_t *fs,
                                                                  __attribute__((unused))
