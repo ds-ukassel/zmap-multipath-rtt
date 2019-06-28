@@ -130,7 +130,7 @@ char **split_on_unescaped_newlines(const char *txt) {
     }
 }
 
-static int count_fields( const char *line )
+int count_fields( const char *line )
 {
     const char *ptr;
     int cnt, fQuote;

@@ -34,7 +34,7 @@
 
 probe_module_t module_icmp_echoscan_sweeproutes;
 static map_t mymap;
-static char* macs_array[2048][128];
+static char*** macs_array;
 
 struct icmp_payload_for_rtt {
     uint32_t sent_tv_sec;
@@ -94,24 +94,30 @@ int icmp_global_initialize(struct state_conf *conf)
     //////////////////////////////
 
     //allocate memory for 2d array representation of the csv
-    //ToDo: Is this done right?
-    char ***parsed = malloc(nLines * sizeof(char**[256]));
+    char ***parsed = xmalloc(nLines * sizeof(char **));
 
-    for(int i=0;i<nLines;i+=1){
+    for(int i=0; i < nLines; i+=1){
+        parsed[i] = xmalloc(count_fields(lines[i])*sizeof(char*));
         parsed[i] = parse_csv(lines[i]);
+        if(i % 20000 == 0){
+            int a = 4;
+        }
     }
-
+    free(routes_csv);
+    macs_array = xmalloc(nLines * sizeof(char **));
     for(int line=0; line<nLines;line+=1){
         int len = line_length(parsed[line]);
+        macs_array[line] = xmalloc(len * sizeof(char*));
         for(int column=1;column<len;column+=1){
             macs_array[line][column-1] = parsed[line][column];
         }
         macs_array[line][len-1] = NULL;
+
         hashmap_put(mymap, parsed[line][0], macs_array[line]);
     }
 
     free(args);
-    //free(parsed);
+    free(parsed);
     return EXIT_SUCCESS;
 }
 

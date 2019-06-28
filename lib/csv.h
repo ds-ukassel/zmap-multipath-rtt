@@ -24,5 +24,6 @@ char *csv_get_index(char *row, size_t idx);
 char **split_on_unescaped_newlines(const char *txt);
 int num_lines(const char *txt);
 char **parse_csv( const char *line );
+int count_fields( const char *line );
 
 #endif
