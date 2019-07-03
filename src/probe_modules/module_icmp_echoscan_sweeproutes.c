@@ -285,7 +285,9 @@ static void icmp_echo_process_packet(const u_char *packet,
     struct icmp_payload_for_rtt *payload =
             (struct icmp_payload_for_rtt *)(((char *)icmp_hdr) + 8);
     struct ether_header *eth_header = (struct ether_header *) &packet;
-    fs_add_string(fs, "eth_sent_dst", make_eth_str(payload->ether_dhost), 1);
+    fs_add_string(fs, "eth_sent_payload_dst", make_eth_str(payload->ether_dhost), 1);
+    fs_add_string(fs, "ether_shost", make_eth_str(eth_header->ether_shost), 1);
+    fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
 
     fs_add_uint64(fs, "type", icmp_hdr->icmp_type);
     fs_add_uint64(fs, "code", icmp_hdr->icmp_code);
@@ -326,9 +328,15 @@ static void icmp_echo_process_packet(const u_char *packet,
 }
 
 static fielddef_t fields[] = {
-        {.name = "eth_sent_dst",
+        {.name = "eth_sent_payload_dst",
                 .type = "string",
-                .desc = "the ethernet destination the packet was sent to"},
+                .desc = "the ethernet destination read from payload"},
+        {.name = "ether_shost",
+                .type = "string",
+                .desc = "the ethernet source of the echo reply"},
+        {.name = "ether_dhost",
+                .type = "string",
+                .desc = "the ethernet destination of the echo reply"},
         {.name = "type", .type = "int", .desc = "icmp message type"},
         {.name = "code", .type = "int", .desc = "icmp message sub type code"},
         {.name = "icmp_id", .type = "int", .desc = "icmp id number"},
@@ -341,7 +349,7 @@ static fielddef_t fields[] = {
                 .desc = "microsecond part of sent timestamp"},
         {.name = "dst-raw",
                 .type = "int",
-                .desc = "raw destination IP address of sent probe"},
+                .desc = "raw destination IP address of sent probe (integer format)"},
         {.name = "classification",
                 .type = "string",
                 .desc = "probe module classification"},
@@ -366,4 +374,4 @@ probe_module_t module_icmp_echoscan_sweeproutes = {
         .close = NULL,
         .output_type = OUTPUT_TYPE_STATIC,
         .fields = fields,
-        .numfields = 10};
+        .numfields = 12};
