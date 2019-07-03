@@ -379,3 +379,4 @@ probe_module_t module_icmp_echoscan_sweeproutes = {
         .output_type = OUTPUT_TYPE_STATIC,
         .fields = fields,
         .numfields = 12};
+
