@@ -144,9 +144,9 @@ static int icmp_echo_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
 }
 
 
-static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
+static int icmp_echo_make_packet(void *buf, size_t *buf_len,
                                  ipaddr_n_t src_ip, ipaddr_n_t dst_ip, uint8_t ttl,
-                                 uint32_t *validation, UNUSED int probe_num,
+                                 uint32_t *validation, int probe_num,
                                  UNUSED void *arg)
 {
     struct ether_header *eth_header = (struct ether_header *)buf;
@@ -173,6 +173,10 @@ static int icmp_echo_make_packet(void *buf, UNUSED size_t *buf_len,
     //select mac address from mac address list based on probe num
     int pos = probe_num % num_macs;
     char* dst_macStr = macs[pos];
+    if((probe_num / num_macs) > 1){  //maximum 2 probes per path
+        *buf_len = 0;              // buf_len = 0 is used to signal to caller send.c not to send the packet
+        return EXIT_SUCCESS;
+    }
 
     //modify dst mac
     parse_mac(eth_header->ether_dhost, dst_macStr);
