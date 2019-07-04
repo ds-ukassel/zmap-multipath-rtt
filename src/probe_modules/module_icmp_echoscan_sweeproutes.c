@@ -288,7 +288,7 @@ static void icmp_echo_process_packet(const u_char *packet,
             (struct icmp *)((char *)ip_hdr + 4 * ip_hdr->ip_hl);
     struct icmp_payload_for_rtt *payload =
             (struct icmp_payload_for_rtt *)(((char *)icmp_hdr) + 8);
-    struct ether_header *eth_header = (struct ether_header *) &packet;
+    struct ether_header *eth_header = (struct ether_header *) &packet[0];
     fs_add_string(fs, "eth_sent_payload_dst", make_eth_str(payload->ether_dhost), 1);
     fs_add_string(fs, "ether_shost", make_eth_str(eth_header->ether_shost), 1);
     fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
@@ -379,4 +379,3 @@ probe_module_t module_icmp_echoscan_sweeproutes = {
         .output_type = OUTPUT_TYPE_STATIC,
         .fields = fields,
         .numfields = 12};
-
