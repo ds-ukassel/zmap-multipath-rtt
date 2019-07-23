@@ -173,7 +173,7 @@ static int icmp_echo_make_packet(void *buf, size_t *buf_len,
     //select mac address from mac address list based on probe num
     int pos = probe_num % num_macs;
     char* dst_macStr = macs[pos];
-    if((probe_num / num_macs) > 1){  //maximum 2 probes per path
+    if((probe_num / num_macs) >= 30){  //maximum 30 probes per path
         *buf_len = 0;              // buf_len = 0 is used to signal to caller send.c not to send the packet
         return EXIT_SUCCESS;
     }
