@@ -173,9 +173,9 @@ __attribute__((optimize(0)))static int icmp_echo_make_packet(void *buf, size_t *
     //select mac address from mac address list based on probe num
     int pos = *probe_num % num_macs;
     char* dst_macStr = macs[pos];
-    int limit_probes = 30;
+    int limit_probes = 1;
     if(*probe_num >= (num_macs * limit_probes-1)){  //maximum 30 probes per path
-        *probe_num = 1000;         // buf_len = 0 is used to signal to caller send.c not to send the packet
+        *probe_num = 1000;         // if the current probe num is larger then the num_probes arg from the starting command, zmap will continue with the next ip address
     }
 
 
