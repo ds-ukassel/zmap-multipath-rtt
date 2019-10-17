@@ -173,11 +173,10 @@ static int icmp_echo_make_packet(void *buf, size_t *buf_len,
     //select mac address from mac address list based on probe num
     int pos = *probe_num % num_macs;
     char* dst_macStr = macs[pos];
-    int limit_probes = 1;
+    int limit_probes = 30;
     if(*probe_num >= (num_macs * limit_probes-1)){  //maximum 30 probes per path
-        *probe_num = 1000;         // if the current probe num is larger then the num_probes arg from the starting command, zmap will continue with the next ip address
+        *probe_num = 10000;         // if the current probe num is larger then the num_probes arg from the starting command, zmap will continue with the next ip address
     }
-
 
     //modify dst mac
     parse_mac(eth_header->ether_dhost, dst_macStr);
