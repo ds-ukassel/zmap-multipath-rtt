@@ -11,7 +11,7 @@ SET(LIB_SOURCES
     util.c
     queue.c
     csv.c
-        hashmap.c
+    hashmap.c
 )
 
 add_library(zmaplib STATIC ${LIB_SOURCES})

@@ -55,11 +55,10 @@ int icmp_global_initialize(struct state_conf *conf)
 {
     char *args;
     unsigned int n;
-    char *routes_csv;
 
     mymap = hashmap_new();
 
-    FILE *inp;
+    FILE *file;
 
     if (!(conf->probe_args && strlen(conf->probe_args) > 0))
         return (0);
@@ -69,21 +68,25 @@ int icmp_global_initialize(struct state_conf *conf)
         exit(1);
 
     // open route file
-    inp = fopen(args, "rb");
-    if (!inp) {
+    file = fopen(args, "rb");
+    if (!file) {
         free(args);
-        free(routes_csv);
         log_fatal("udp", "could not open route data file '%s'\n",
                   args);
 
     }
 
     //read file containing <IP Address>, <MAC 1>, ... , <MAC N>
-    //free(routes_csv);
-    //ToDo: What Size will be sufficient?
-    routes_csv = xmalloc(536870912);
-    fread(routes_csv, 1, 536870912, inp);
-    fclose(inp);
+
+    /* Get size of file for memory allocation */
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+
+    /* Allocate memory to the array */
+    char *routes_csv = (char*)xmalloc(size*sizeof(char));
+    fread(routes_csv, 1, size, file);
+    fclose(file);
 
     //get lines from raw csv
     char **lines = split_on_unescaped_newlines(routes_csv);
@@ -103,7 +106,7 @@ int icmp_global_initialize(struct state_conf *conf)
             int a = 4;
         }
     }
-    free(routes_csv);
+    xfree(routes_csv);
     macs_array = xmalloc(nLines * sizeof(char **));
     for(int line=0; line<nLines;line+=1){
         int len = line_length(parsed[line]);

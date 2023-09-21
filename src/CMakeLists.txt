@@ -33,7 +33,7 @@ set(PROBE_MODULE_SOURCES
     probe_modules/module_upnp.c
     probe_modules/module_dns.c
     probe_modules/module_bacnet.c
-        probe_modules/module_icmp_echoscan_sweeproutes.c
+    probe_modules/module_icmp_echoscan_sweeproutes.c
 )
 
 set(SOURCES
