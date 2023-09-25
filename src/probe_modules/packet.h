@@ -226,6 +226,9 @@ static inline struct ip *get_inner_ip_header(const struct icmp *icmp,
 // Note: caller must free return value
 char *make_ip_str(uint32_t ip);
 
+// Note: caller must free return value
+char *make_eth_str(uint8_t* eth_addr);
+
 extern const char *icmp_unreach_strings[];
 
 int icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
@@ -235,8 +238,5 @@ int icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
 void fs_add_null_icmp(fieldset_t *fs);
 
 void fs_populate_icmp_from_iphdr(struct ip *ip, size_t len, fieldset_t *fs);
-
-// Note: caller must free return value
-char *make_eth_str(uint8_t* eth_addr);
 
 #endif

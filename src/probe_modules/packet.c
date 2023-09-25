@@ -241,6 +241,24 @@ char *make_ip_str(uint32_t ip)
 	return retv;
 }
 
+// Note: caller must free return value
+char *make_eth_str(uint8_t* eth_addr)
+{
+	const char *temp = xmalloc(64*sizeof(char*));
+	sprintf(temp, "%02x:%02x:%02x:%02x:%02x:%02x",
+		(int)((unsigned char *)eth_addr)[0],
+		(int)((unsigned char *)eth_addr)[1],
+		(int)((unsigned char *)eth_addr)[2],
+		(int)((unsigned char *)eth_addr)[3],
+		(int)((unsigned char *)eth_addr)[4],
+		(int)((unsigned char *)eth_addr)[5]);
+	int q = (int)((unsigned char *)eth_addr)[0];
+	char *retv = xmalloc(strlen(temp) + 1);
+	strcpy(retv, temp);
+	return retv;
+}
+
+
 const char *icmp_unreach_strings[] = {
     "network unreachable",	"host unreachable",
     "protocol unreachable",	"port unreachable",
@@ -250,23 +268,3 @@ const char *icmp_unreach_strings[] = {
     "host admin. prohibited",	"network unreachable TOS",
     "host unreachable TOS",	"communication admin. prohibited",
     "host presdence violation", "precedence cutoff"};
-
-// Note: caller must free return value
-char *make_eth_str(uint8_t* eth_addr)
-{
-    const char *temp = xmalloc(64*sizeof(char*));
-    sprintf(temp, "%02x:%02x:%02x:%02x:%02x:%02x",
-            (int)((unsigned char *)eth_addr)[0],
-            (int)((unsigned char *)eth_addr)[1],
-            (int)((unsigned char *)eth_addr)[2],
-            (int)((unsigned char *)eth_addr)[3],
-            (int)((unsigned char *)eth_addr)[4],
-            (int)((unsigned char *)eth_addr)[5]);
-    int q = (int)((unsigned char *)eth_addr)[0];
-    char *retv = xmalloc(strlen(temp) + 1);
-    strcpy(retv, temp);
-    free(temp);
-    return retv;
-}
-
-
