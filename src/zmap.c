@@ -667,7 +667,6 @@ int main(int argc, char *argv[])
 	} else {
 		char *line = strdup("0");
 		parse_ports(line, zconf.ports);
-//		parse_ports((char *) "0", zconf.ports);
 	}
 
 	if (args.dedup_method_given) {
