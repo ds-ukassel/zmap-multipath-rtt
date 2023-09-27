@@ -383,7 +383,7 @@ int send_run(sock_t st, shard_t *s)
 				    s->thread_id);
 				goto cleanup;
 			}
-			for (int i = 0; i < zconf.packet_streams; i++) {
+			for (int i = 0; i < zconf.packet_streams; i++) { //packet_streams equal probes arg
 				count++;
 				uint32_t src_ip = get_src_ip(current_ip, i);
 				uint32_t validation[VALIDATE_BYTES /
