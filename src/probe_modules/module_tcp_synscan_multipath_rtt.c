@@ -91,19 +91,19 @@ static inline uint32_t set_seq_num(long usec,
 	if (mac_index > 31) {
 		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 5 bit");
 	}
-
-	//mask mac_index
-	uint32_t mac_index_masked = (mac_index & 0x1F) << 7;
-
 	//mask microseconds
 	uint32_t usec_masked = (usec & 0x000FFFFF) << 12; //only last 20 bits are used in tv.usec
 
+	//mask mac_index
+	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
+
 	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F;
+	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F << 1;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
 	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
-	return result;
+	int parity = __builtin_parity(result);
+	return result | (uint32_t) parity;
 
 }
 
@@ -192,47 +192,6 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 	return EXIT_SUCCESS;
 }
 
-static int validate_msg(uint16_t port, uint32_t *validation, uint32_t ack_num)
-{
-	// get seq_num
-	uint32_t seq_num = ack_num - 1;
-
-	//get checksum
-	uint8_t checksum = (uint8_t) (seq_num & 0x000000FF);
-
-	// get port bytes
-	uint8_t port_byte0    = (uint8_t) ((port & 0xFF00) >> 8);
-	uint8_t port_byte1    = (uint8_t) (port & 0x00FF);
-
-	// get seq_num bytes
-	uint8_t seq_byte0     = (uint8_t) ((seq_num & 0xFF000000) >> 24);
-	uint8_t seq_byte1     = (uint8_t) ((seq_num & 0x00FF0000) >> 16);
-
-	//substract validation from checksum
-	checksum -= (uint8_t)(validation[0] & 0xF);
-	uint8_t val = (uint8_t)(validation[0] & 0xF);
-	//get parity bits
-	uint8_t first_parity  = (uint8_t) ((checksum & 0x8) >> 3);
-	uint8_t second_parity = (uint8_t) ((checksum & 0x4) >> 2);
-	uint8_t third_parity  = (uint8_t) ((checksum & 0x2) >> 1);
-	uint8_t fourth_parity = (uint8_t) ((checksum & 0x1));
-
-	//check if parity match with checksum
-	if (__builtin_parity(port_byte0) != first_parity){
-		return 0;
-	}
-	if (__builtin_parity(port_byte1) != second_parity){
-		return 0;
-	}
-	if (__builtin_parity(seq_byte0) != third_parity){
-		return 0;
-	}
-	if (__builtin_parity(seq_byte1) != fourth_parity){
-		return 0;
-	}
-	return 1;
-}
-
 static int synscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 				   uint32_t *src_ip, uint32_t *validation,
 				   const struct port_conf *ports)
@@ -259,6 +218,11 @@ static int synscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 		}
 		if (dport != htons(validation[0])) {
 //			log_debug("tcp_synscan_multipath", "packet failed in recv(ack) == sent(seq) + 1 validation");
+			return PACKET_INVALID;
+		}
+		// validate that ack number has not been modified by middleware
+		if (__builtin_parity(ntohl(tcp->th_ack) - 1)){
+			log_debug("tcp_synscan_multipath", "wrong parity in ack field");
 			return PACKET_INVALID;
 		}
 	} else if (ip_hdr->ip_p == IPPROTO_ICMP) {

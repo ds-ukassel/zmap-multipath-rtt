@@ -105,19 +105,19 @@ static inline uint32_t set_ack_num(long usec,
 	if (mac_index > 31) {
 		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 5 bit");
 	}
-
-	//mask mac_index
-	uint32_t mac_index_masked = (mac_index & 0x1F) << 7;
-
 	//mask microseconds
 	uint32_t usec_masked = (usec & 0x000FFFFF) << 12; //only last 20 bits are used in tv.usec
 
+	//mask mac_index
+	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
+
 	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F;
+	uint16_t seconds_masked = ((uint16_t) sec & 0x0000007F) << 1;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
 	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
-	return result;
+	int parity = __builtin_parity(result);
+	return result | (uint32_t) parity;
 
 }
 
@@ -223,17 +223,22 @@ static int ackscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 //		uint32_t ack_num = tcp->th_ack;
 		// validate source port
 		if (!check_src_port(sport, ports)) {
-			log_debug("tcp_synscan_multipath", "packet failed in src port validation");
+//			log_debug("tcp_synscan_multipath", "packet failed in src port validation");
 			return PACKET_INVALID;
 		}
 
 		// check whether we'll ever send to this IP during the scan
 		if (!blocklist_is_allowed(*src_ip)) {
-			log_debug("tcp_synscan_multipath", "packet not from whitelisted IP");
+//			log_debug("tcp_synscan_multipath", "packet not from whitelisted IP");
 			return PACKET_INVALID;
 		}
 		if (dport != htons(validation[0])) {
-			log_debug("tcp_synscan_multipath", "packet failed in recv(ack) == sent(seq) + 1 validation");
+//			log_debug("tcp_synscan_multipath", "packet failed in recv(ack) == sent(seq) + 1 validation");
+			return PACKET_INVALID;
+		}
+		// validate that ack number has not been modified by middleware
+		if (__builtin_parity(ntohl(tcp->th_seq))){
+			log_debug("tcp_synscan_multipath", "wrong parity in ack field");
 			return PACKET_INVALID;
 		}
 	} else if (ip_hdr->ip_p == IPPROTO_ICMP) {
@@ -296,7 +301,7 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		// parse sent time from response
 		uint64_t orig_ack = ((uint64_t)ntohl(tcp->th_seq));
 
-		uint32_t sent_timestamp_ts = (uint32_t) orig_ack & 0x0000003f;
+		uint32_t sent_timestamp_ts = ((uint32_t) orig_ack & 0x000000FE) >> 1;
 		uint32_t sent_timestamp_us = (uint32_t) orig_ack >> 12;
 
 		uint32_t rtt_us = (recv_timestamp_ts - recv_timestamp_ts) * 1000000
@@ -313,7 +318,7 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		free(prefix);
 
 		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) (orig_ack & 0x00000F80) >> 7;
+		int pos = (int) (orig_ack & 0x00000F80) >> 8;
 		char *dst_macStr = macs[pos];
 		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
 
