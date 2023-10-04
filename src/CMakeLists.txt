@@ -6,6 +6,10 @@ include_directories(
     ${PROJECT_SOURCE_DIR}/src/tests
 )
 
+# DISABLE COMPILER OPTIMIZATION
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0")
+set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O0")
+
 # ADD YOUR PROBE MODULE HERE
 set(EXTRA_PROBE_MODULES
 )
@@ -34,6 +38,7 @@ set(PROBE_MODULE_SOURCES
     probe_modules/module_dns.c
     probe_modules/module_bacnet.c
     probe_modules/module_icmp_echoscan_sweeproutes.c
+    probe_modules/module_tcp_synscan_multipath_rtt.c
 )
 
 set(SOURCES
@@ -135,7 +140,7 @@ if(WITH_PFRING)
     set(SOURCES ${SOURCES} recv-pfring.c)
     set(ZTESTSOURCES ${ZTESTSOURCES} recv-pfring.c)
 else()
-    set(SOURCES ${SOURCES} recv-pcap.c probe_modules/module_icmp_echoscan_sweeproutes.c)
+    set(SOURCES ${SOURCES} recv-pcap.c)
     set(ZTESTSOURCES ${ZTESTSOURCES} recv-pcap.c)
 endif()
 

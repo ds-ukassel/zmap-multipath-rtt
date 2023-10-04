@@ -14,10 +14,10 @@
 #include <string.h>
 #include <sys/time.h>
 
-#include "includes.h"
+#include "../../lib/includes.h"
+#include "../fieldset.h"
 #include "cachehash.h"
 #include "probe_modules.h"
-#include "fieldset.h"
 #include "packet.h"
 #include "validate.h"
 #include "util.h"
@@ -29,7 +29,7 @@
 
 probe_module_t module_icmp_echoscan_sweeproutes;
 static cachehash *ch = NULL;
-static char ***macs_array;
+
 static struct state_conf *myconf;
 static int current_mac = 1;
 static int probes_count;
@@ -248,28 +248,23 @@ int num_lines(const char *txt) {
 	return nLines;
 }
 
-int icmp_echoscan_global_initialize(struct state_conf *conf) {
-	myconf = conf;
-	probes_count = conf->packet_streams;
 
-	char *args;
-
-	FILE *file;
+int init_macs_hashmap(struct state_conf *conf, cachehash **mych){
 
 	if (!(conf->probe_args && strlen(conf->probe_args) > 0))
-		return (0);
+		return EXIT_FAILURE;
 
-	args = strdup(conf->probe_args);
+	char *args = strdup(conf->probe_args);
 	if (!args)
-		exit(1);
+		return EXIT_FAILURE;
 
 	// open route file
-	file = fopen(args, "rb");
+	FILE *file = fopen(args, "rb");
 	if (!file) {
 		free(args);
 		log_fatal("icmp echoscan sweeproutes", "could not open route data file '%s'\n",
 			  args);
-
+		return EXIT_FAILURE;
 	}
 
 	//read file containing <IP Address>, <MAC 1>, ... , <MAC N>
@@ -289,7 +284,10 @@ int icmp_echoscan_global_initialize(struct state_conf *conf) {
 	char **lines = split_newlines(routes_csv, nLines);
 
 	//initialise cachehash
-	ch = cachehash_init(nLines, NULL);
+	if (nLines == 0){
+		log_fatal("icmp echoscan sweeproutes", "could not parse route data file '%s', no line breaks.\n", args);
+	}
+	*mych = cachehash_init(nLines, NULL);
 
 	//////////////////////////////
 	/// parse csv into 2d-array //
@@ -303,6 +301,7 @@ int icmp_echoscan_global_initialize(struct state_conf *conf) {
 		parsed[i] = parse_csv(lines[i]);
 	}
 	xfree(routes_csv);
+	char ***macs_array;
 	macs_array = xmalloc(nLines * sizeof(char **));
 	for (int line = 0; line < nLines; line += 1) {
 		int len = 0;
@@ -315,17 +314,28 @@ int icmp_echoscan_global_initialize(struct state_conf *conf) {
 		}
 		macs_array[line][len - 1] = NULL;
 
-		cachehash_put(ch, parsed[line][0], strlen(parsed[line][0]), macs_array[line]);
+		cachehash_put(*mych, parsed[line][0], strlen(parsed[line][0]), macs_array[line]);
 	}
 
 	free(args);
 	free(parsed);
-	return EXIT_SUCCESS;
+	return  EXIT_SUCCESS;
 }
 
-int icmp_echoscan_global_cleanup(UNUSED struct state_conf *zconf,
-		       UNUSED struct state_send *zsend,
-		       UNUSED struct state_recv *zrecv)
+static int multi_egress_global_initialize(struct state_conf *conf) {
+	myconf = conf;
+	probes_count = conf->packet_streams;
+	int res = init_macs_hashmap(conf, &ch);
+	if (res) {
+		return EXIT_FAILURE;
+	} else {
+		return  EXIT_SUCCESS;
+	}
+}
+
+static int multi_egress_global_cleanup(UNUSED struct state_conf *zconf,
+				UNUSED struct state_send *zsend,
+				UNUSED struct state_recv *zrecv)
 {
 	cachehash_free(ch, NULL);
 	ch = NULL;
@@ -502,7 +512,7 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
 static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
 				     fieldset_t *fs,
 				     UNUSED uint32_t *validation,
-				     UNUSED struct timespec ts) {
+				     struct timespec ts) {
 	struct ip *ip_hdr = (struct ip *) &packet[sizeof(struct ether_header)];
 	struct icmp *icmp_hdr =
 		(struct icmp *) ((char *) ip_hdr + 4 * ip_hdr->ip_hl);
@@ -607,13 +617,13 @@ probe_module_t module_icmp_echoscan_sweeproutes = {
 	.pcap_filter = "icmp and icmp[0]!=8",
 	.pcap_snaplen = 96,
 	.port_args = 0,
-	.global_initialize = &icmp_echoscan_global_initialize,
+	.global_initialize = &multi_egress_global_initialize,
 	.thread_initialize = &icmp_echo_init_perthread,
 	.make_packet = &icmp_echo_make_packet,
 	.print_packet = &icmp_echo_print_packet,
 	.process_packet = &icmp_echo_process_packet,
 	.validate_packet = &icmp_validate_packet,
-	.close = &icmp_echoscan_global_cleanup,
+	.close = &multi_egress_global_cleanup,
 	.output_type = OUTPUT_TYPE_STATIC,
 	.fields = fields,
 	.numfields = 15};

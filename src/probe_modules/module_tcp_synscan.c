@@ -35,7 +35,7 @@ static int synscan_global_initialize(struct state_conf *state)
 	return EXIT_SUCCESS;
 }
 
-static int synscan_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
+int synscan_init_perthread(void *buf, macaddr_t *src, macaddr_t *gw,
 				  UNUSED void **arg_ptr)
 {
 	struct ether_header *eth_header = (struct ether_header *)buf;

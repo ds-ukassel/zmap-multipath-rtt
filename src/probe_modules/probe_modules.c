@@ -29,6 +29,7 @@ extern probe_module_t module_upnp;
 extern probe_module_t module_dns;
 extern probe_module_t module_bacnet;
 extern probe_module_t module_icmp_echoscan_sweeproutes;
+extern probe_module_t module_tcp_synscan_multipath_rtt;
 // ADD YOUR MODULE HERE
 
 probe_module_t *probe_modules[] = {
@@ -38,7 +39,8 @@ probe_module_t *probe_modules[] = {
     &module_upnp,	 &module_dns,
     &module_bacnet,
     // ADD YOUR MODULE HERE
-    &module_icmp_echoscan_sweeproutes
+    &module_icmp_echoscan_sweeproutes,
+    &module_tcp_synscan_multipath_rtt
 };
 
 probe_module_t *get_probe_module_by_name(const char *name)
