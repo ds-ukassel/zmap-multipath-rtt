@@ -279,13 +279,14 @@ static int synscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 		// than the logic above because we're validating the probe packet
 		// rather than the response packet
 		port_h_t sport = ntohs(tcp->th_sport);
-		port_h_t dport = ntohs(tcp->th_dport);
-		if (!check_src_port(dport, ports)) {
+		if (!check_src_port(sport, ports)) {
 			return PACKET_INVALID;
 		}
-		validate_gen(ip_hdr->ip_dst.s_addr, ip_inner->ip_dst.s_addr,
-			     tcp->th_dport, (uint8_t *)validation);
-		if (!check_dst_port(sport, num_source_ports, validation)) {
+		port_h_t dport = ntohs(tcp->th_dport);
+		// unsure whether this is needed
+		// validate_gen(ip_hdr->ip_dst.s_addr, ip_inner->ip_dst.s_addr,
+		// 	     tcp->th_dport, (uint8_t *)validation);
+		if (dport != htons(validation[0])) {
 			return PACKET_INVALID;
 		}
 	} else {
