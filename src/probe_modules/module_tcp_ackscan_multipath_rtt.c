@@ -102,8 +102,8 @@ static inline uint32_t set_ack_num(long usec,
 				   long sec,
 				   unsigned int mac_index) {
 
-	if (mac_index > 31) {
-		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 5 bit");
+	if (mac_index > 15) {
+		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 4 bit");
 	}
 	//mask microseconds
 	uint32_t usec_masked = (usec & 0x000FFFFF) << 12; //only last 20 bits are used in tv.usec
@@ -112,7 +112,7 @@ static inline uint32_t set_ack_num(long usec,
 	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
 
 	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = ((uint16_t) sec & 0x0000007F) << 1;
+	uint16_t seconds_masked = (uint16_t) (sec & 0x0000007F) << 1;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
 	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
@@ -301,10 +301,10 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		// parse sent time from response
 		uint64_t orig_ack = ((uint64_t)ntohl(tcp->th_seq));
 
-		uint32_t sent_timestamp_ts = ((uint32_t) orig_ack & 0x000000FE) >> 1;
+		uint32_t sent_timestamp_ts = (uint32_t) (orig_ack & 0x000000FE) >> 1;
 		uint32_t sent_timestamp_us = (uint32_t) orig_ack >> 12;
 
-		uint32_t rtt_us = (recv_timestamp_ts - recv_timestamp_ts) * 1000000
+		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
 			+ (recv_timestamp_us - sent_timestamp_us);
 
 		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);

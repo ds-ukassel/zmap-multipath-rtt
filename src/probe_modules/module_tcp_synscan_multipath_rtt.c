@@ -1,5 +1,5 @@
 /*
- * ZMap Copyright 2013 Regents of the University of Michigan
+ * Zmap Copyright 2023 DE-CIX Management GmbH.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not
  * use this file except in compliance with the License. You may obtain a copy
@@ -88,8 +88,8 @@ static inline uint32_t set_seq_num(long usec,
 				   long sec,
 				   unsigned int mac_index) {
 
-	if (mac_index > 31) {
-		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 5 bit");
+	if (mac_index > 15) {
+		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 4 bit");
 	}
 	//mask microseconds
 	uint32_t usec_masked = (usec & 0x000FFFFF) << 12; //only last 20 bits are used in tv.usec
@@ -98,7 +98,7 @@ static inline uint32_t set_seq_num(long usec,
 	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
 
 	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F << 1;
+	uint16_t seconds_masked = (uint16_t) (sec & 0x0000007F) << 1;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
 	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
@@ -163,10 +163,8 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
 
-	//encode send time and mac index into source port
-//	uint16_t sport = set_src_port(tv.tv_sec, probe_num);
 
-	//encode send time nanoseconds and checksum in sequence number
+	//encode send time and mac index in sequence number
 	uint32_t tcp_seq = set_seq_num(tv.tv_usec, tv.tv_sec, pos);
 
 //	port_h_t sport = get_src_port(num_source_ports, probe_num, validation);
@@ -285,10 +283,10 @@ static void synscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		// parse sent time from response
 		uint64_t orig_seq = ((uint64_t)ntohl(tcp->th_ack) - 1);
 
-		uint32_t sent_timestamp_ts = (uint32_t) orig_seq & 0x0000003f;
+		uint32_t sent_timestamp_ts = (uint32_t) (orig_seq & 0x000000FE) >> 1;
 		uint32_t sent_timestamp_us = (uint32_t) orig_seq >> 12;
 
-		uint32_t rtt_us = (recv_timestamp_ts - recv_timestamp_ts) * 1000000
+		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
 			+ (recv_timestamp_us - sent_timestamp_us);
 
 		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
@@ -302,7 +300,7 @@ static void synscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		free(prefix);
 
 		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) (orig_seq & 0x00000F80) >> 7;
+		int pos = (int) (orig_seq & 0x00000F80) >> 8;
 		char *dst_macStr = macs[pos];
 		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
 
@@ -333,10 +331,10 @@ static void synscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 static fielddef_t fields[] = {
     {.name = "ether_shost",
              .type = "string",
-	     .desc = "the ethernet source of the echo reply"},
+	     .desc = "the ethernet source of the SYNACK"},
     {.name = "ether_dhost",
              .type = "string",
-	     .desc = "the ethernet destination of the echo reply"},
+	     .desc = "the ethernet destination of the SYNACK"},
     {.name = "sport", .type = "int", .desc = "TCP source port"},
     {.name = "dport", .type = "int", .desc = "TCP destination port"},
     {.name = "seqnum", .type = "int", .desc = "TCP sequence number"},
