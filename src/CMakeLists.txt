@@ -12,10 +12,16 @@ set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O0")
 
 # ADD YOUR PROBE MODULE HERE
 set(EXTRA_PROBE_MODULES
+    probe_modules/module_icmp_echoscan_sweeproutes.c
+    probe_modules/module_tcp_synscan_multipath_rtt.c
+    probe_modules/module_tcp_ackscan_multipath_rtt.c
+    probe_modules/module_tcp_ackscan_multipath_rtt.c
+    probe_modules/module_udp_multipath_rtt.c
 )
 
 # ADD YOUR OUTPUT MODULE HERE
 set(EXTRA_OUTPUT_MODULES
+
 )
 
 set(OUTPUT_MODULE_SOURCES
@@ -37,10 +43,6 @@ set(PROBE_MODULE_SOURCES
     probe_modules/module_upnp.c
     probe_modules/module_dns.c
     probe_modules/module_bacnet.c
-    probe_modules/module_icmp_echoscan_sweeproutes.c
-    probe_modules/module_tcp_synscan_multipath_rtt.c
-    probe_modules/module_tcp_ackscan_multipath_rtt.c
-        probe_modules/module_tcp_ackscan_multipath_rtt.c
 )
 
 set(SOURCES
@@ -104,6 +106,7 @@ set(ZBLSOURCES
     zblocklist.c
     zbopt_compat.c
     "${CMAKE_CURRENT_BINARY_DIR}/zbopt.h"
+        probe_modules/module_udp_multipath_rtt.c
 )
 
 set(ZITSOURCES
