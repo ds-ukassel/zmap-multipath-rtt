@@ -30,7 +30,7 @@
 #include "cachehash.h"
 #include "module_icmp_echoscan_sweeproutes.h"
 
-#define MAX_UDP_PAYLOAD_LEN 1472
+#define MAX_UDP_PAYLOAD_LEN 65535
 #define ICMP_HEADER_SIZE 8
 
 static size_t udp_fixed_payload_len = 0;
@@ -92,25 +92,109 @@ static char *get_prefix_from_ip(ipaddr_n_t ip) {
 	return prefix;
 }
 
+/*
+ * Compute packet payload needed to make UDP checksum correct
+ * (Used to ensure Paris-style load balancing
+ */
+static unsigned short compute_data(unsigned short start_cksum, unsigned short target_cksum) {
+	unsigned short answer = 0x0000;
+	/* per RFC, if computed checksum is 0, the value 0xFFFF is transmitted */
+	if (target_cksum == 0xFFFF)
+		target_cksum = 0x0000;
+	/* if the ones' complement of the target checksum is greater than
+	 * the ones' complement of the starting checksum, use the overflow
+	 * in the computation of IP/UDP checksum to keep result positive
+	 */
+	if (~target_cksum > ~start_cksum)
+		answer = ~target_cksum - (~start_cksum);
+	else
+		answer = 0xFFFF - (~start_cksum) + (~target_cksum);
+	return answer;
+}
+
+/**
+ * Compute an IP checksum.
+ *
+ * @param addr Start of the data range
+ * @param len Length of the data range
+ * @return 2-byte long IP checksum value
+ */
+
+static u_int16_t in_cksum(u_int16_t *addr, int len) {
+	int nleft = len;
+	int sum = 0;
+	u_int16_t *w = addr;
+	u_int16_t answer = 0;
+
+	/*
+	 * Our algorithm is simple, using a 32 bit accumulator (sum), we add
+	 * sequential 16 bit words to it, and at the end, fold back all the carry
+	 * bits from the top 16 bits into the lower 16 bits.
+	 */
+	assert(addr);
+	while (nleft > 1) {
+		sum += *w++;
+		nleft -= 2;
+	}
+
+	/* 4mop up an odd byte, if necessary */
+	if (nleft == 1) {
+		*(unsigned char *)(&answer) = *(unsigned char *)w;
+		sum += answer;
+	}
+	/* 4add back carry outs from top 16 bits to low 16 bits */
+	sum = (sum >> 16) + (sum & 0xffff); /* add hi 16 to low 16 */
+	sum += (sum >> 16);         /* add carry */
+	answer = ~sum;              /* truncate to 16 bits */
+	return answer;
+}
+
+#ifndef BSD
+struct ipovly {
+    u_char          ih_x1;
+    u_char          ih_pr;
+    u_short         ih_len;
+    struct in_addr  ih_src;
+    struct in_addr  ih_dst;
+};
+#endif
+
+static u_short  p_cksum(struct ip *ip, u_short  * data, int len) {
+	static struct ipovly ipo;
+	u_short sumh, sumd;
+	u_long sumt;
+
+	ipo.ih_pr = ip->ip_p;
+	ipo.ih_len = htons(len);
+	ipo.ih_src = ip->ip_src;
+	ipo.ih_dst = ip->ip_dst;
+
+	sumh = in_cksum((u_short  *) & ipo, sizeof(ipo));    /* pseudo ip hdr cksum */
+	sumd = in_cksum((u_short  *) data, len);     /* payload data cksum */
+	sumt = (sumh << 16) | (sumd);
+
+	return ~in_cksum((u_short  *) & sumt, sizeof(sumt));
+}
+
 //encode 4 bits from time_us, 5 from mac index, 7 form time_s
-static inline uint16_t set_udp_len(long usec,
-				   long sec,
-				   unsigned int mac_index) {
+static inline uint16_t encode_data_to_len(long usec,
+					  long sec,
+					  unsigned int mac_index) {
 
 	if (mac_index > 32) {
 		log_fatal("udp_multipath_rtt", "too many mac addresses. could not encode into 5 bit");
 	}
 	//mask microseconds
-	uint16_t usec_masked = (uint16_t) (usec & 0xF0000) >> 4;
+	uint16_t usec_masked = (uint16_t) ((usec & 0xF0000) >> 4);
 
 	//mask mac_index
-	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
+	uint16_t mac_index_masked = (mac_index & 0xF) << 7;
 
 	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F << 1;
+	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
-	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
+	uint16_t result = usec_masked | mac_index_masked | seconds_masked;
 	return result;
 
 }
@@ -124,6 +208,8 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	struct udphdr *udp_header = (struct udphdr *)&ip_header[1];
 	size_t headers_len = sizeof(struct ether_header) + sizeof(struct ip) +
 			     sizeof(struct udphdr);
+	int payloadlen = 2;
+	unsigned char *data = (unsigned char *)&udp_header[1];
 
 	ip_header->ip_src.s_addr = src_ip;
 	ip_header->ip_dst.s_addr = dst_ip;
@@ -159,15 +245,34 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	// get send time
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
+	log_debug("tcp_synscan_multipath", "tv_usec = %i [%x]", tv.tv_usec, tv.tv_usec);
 
 	udp_header->uh_sport = htons(validation[0]);
 	udp_header->uh_dport = dport;
 	//encode 4 bits from time_us, 5 from mac index, 7 form time_s
-	uint32_t udp_len = set_udp_len(tv.tv_usec, tv.tv_sec, pos);
+	payloadlen += encode_data_to_len(tv.tv_usec, tv.tv_sec, pos);
+	u_int16_t udp_len =  htons(sizeof(struct udphdr) + payloadlen);
 	udp_header->len = udp_len;
+	udp_header->uh_sum = 0;
+
+	/* compute initial UDP checksum */
+	memset(data, 0, 2);
+	u_int16_t len = sizeof(struct udphdr) + payloadlen;
+	udp_header->uh_sum = p_cksum(ip_header, (u_short *) udp_header, len);
+
 	//encode 16 bits from time_us
-	uint16_t udp_check = (uint16_t) tv.tv_usec;
-	udp_header->check= udp_check;
+	uint16_t crafted_cksum = (uint16_t) tv.tv_usec;
+	log_debug("tcp_synscan_multipath", "crafted_cksum [tv_usec] = %i", crafted_cksum);
+	uint16_t crafted_data = compute_data(udp_header->uh_sum, crafted_cksum);
+	memcpy(data, &crafted_data, 2);
+	if (crafted_cksum == 0x0000)
+		crafted_cksum = 0xFFFF;
+	udp_header->uh_sum= crafted_cksum;
+
+	//set IP packet length
+	u_short packlen = sizeof(struct ip) + sizeof(struct udphdr) + payloadlen;
+	ip_header->ip_len = htons(packlen);
+//	ip_header->ip_off = ntohs(IP_DF);
 
 	// checksum value must be zero when calculating packet's checksum
 	ip_header->ip_sum = 0;
@@ -179,7 +284,7 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 		current_mac = 1;
 	}
 	// Output the total length of the packet
-	*buf_len = headers_len + udp_fixed_payload_len;
+	*buf_len = headers_len + payloadlen;
 	return EXIT_SUCCESS;
 }
 
@@ -203,17 +308,23 @@ void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
 		uint32_t recv_timestamp_us = (uint32_t) (ts.tv_nsec / 1000) & 0x000FFFFF;
 
 		struct udphdr *udp = get_udp_header(ip_inner, inner_packet_len);
+		int payloadlen = ntohs(udp->uh_ulen) - sizeof(struct icmp);
 		fs_add_uint64(fs, "sport", ntohs(udp->uh_sport));
 		fs_add_uint64(fs, "dport", ntohs(udp->uh_dport));
 		fs_add_uint64(fs, "udp_pkt_size", ntohs(udp->uh_ulen));
 
 
 		// parse sent time from response
-		uint16_t udp_len = udp->len;
-		uint32_t high_usec = (uint32_t) ( udp_len & 0xF000 ) << 4;
+		uint16_t udp_len = ntohs(udp->uh_ulen) - sizeof(struct udphdr) - 2;
+		uint32_t high_usec = ((uint32_t) ( udp_len & 0xF000 )) << 4;
 
-		uint16_t check = udp->check;
-		uint32_t sent_timestamp_us = high_usec | (uint32_t) check;
+		uint16_t original_sum = udp->uh_sum;
+		if (payloadlen > 2)
+			original_sum += (payloadlen-2) << 16;
+		if (udp->uh_sum == 0xffff) {
+			original_sum = (payloadlen - 2) << 16;
+		}
+		uint32_t sent_timestamp_us = high_usec | (uint32_t) original_sum;
 		uint32_t sent_timestamp_ts = (uint32_t) udp_len & 0x007f;
 
 		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
@@ -230,7 +341,7 @@ void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
 		free(prefix);
 
 		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) (udp_len & 0x00000F80) >> 7;
+		int pos = (int) ((udp_len) & 0x00000F80) >> 7;
 		char *dst_macStr = macs[pos];
 		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
 
