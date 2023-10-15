@@ -177,15 +177,12 @@ static u_short  p_cksum(struct ip *ip, u_short  * data, int len) {
 }
 
 //encode 4 bits from time_us, 5 from mac index, 7 form time_s
-static inline uint16_t encode_data_to_len(long usec,
-					  long sec,
+static inline uint16_t encode_data_to_len(long sec,
 					  unsigned int mac_index) {
 
 	if (mac_index > 32) {
 		log_fatal("udp_multipath_rtt", "too many mac addresses. could not encode into 5 bit");
 	}
-	//mask microseconds
-	uint16_t usec_masked = (uint16_t) ((usec & 0xF0000) >> 4);
 
 	//mask mac_index
 	uint16_t mac_index_masked = (mac_index & 0xF) << 7;
@@ -194,10 +191,26 @@ static inline uint16_t encode_data_to_len(long usec,
 	uint16_t seconds_masked = (uint16_t) sec & 0x0000007F;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
-	uint16_t result = usec_masked | mac_index_masked | seconds_masked;
+	uint16_t result = mac_index_masked | seconds_masked;
 	return result;
 
 }
+
+//encode 4 bits from time_us, 5 from mac index, 7 form time_s
+static inline uint16_t encode_data_to_sport(uint32_t tv_usec,
+					    uint32_t validation) {
+	//mask validation
+	uint16_t val_masked = ((uint16_t )validation) & 0x0FFF;
+
+	//mask 4 higher bits from 20 LSB of tv_usec
+	uint16_t usec_masked = (uint16_t)((tv_usec & 0x000F0000) >> 4);
+
+	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
+	uint16_t result = usec_masked | val_masked;
+	return result;
+
+}
+
 
 int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 		    ipaddr_n_t dst_ip, port_n_t dport, uint8_t ttl,
@@ -247,10 +260,11 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	gettimeofday(&tv, NULL);
 	log_debug("tcp_synscan_multipath", "tv_usec = %i [%x]", tv.tv_usec, tv.tv_usec);
 
-	udp_header->uh_sport = htons(validation[0]);
+	//encode 4 bits from time_us, and validation
+	udp_header->uh_sport = htons(encode_data_to_sport((uint32_t)tv.tv_usec, validation[0]));
 	udp_header->uh_dport = dport;
-	//encode 4 bits from time_us, 5 from mac index, 7 form time_s
-	payloadlen += encode_data_to_len(tv.tv_usec, tv.tv_sec, pos);
+	//encode 4 bits from time_us, 5 from mac index, 7 form time_s. LEN limited to 4096 (12 bits)
+	payloadlen += encode_data_to_len(tv.tv_sec, pos);
 	u_int16_t udp_len =  htons(sizeof(struct udphdr) + payloadlen);
 	udp_header->len = udp_len;
 	udp_header->uh_sum = 0;
@@ -316,7 +330,7 @@ void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
 
 		// parse sent time from response
 		uint16_t udp_len = ntohs(udp->uh_ulen) - sizeof(struct udphdr) - 2;
-		uint32_t high_usec = ((uint32_t) ( udp_len & 0xF000 )) << 4;
+		uint32_t high_usec = ((uint32_t) ( ntohs(udp->uh_sport) & 0xF000 )) << 4;
 
 		uint16_t original_sum = udp->uh_sum;
 		if (payloadlen > 2)
@@ -386,7 +400,7 @@ int udp_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	// original packet and wouldn't have been altered by something
 	// responding on a different port
 	uint16_t dport = ntohs(udp->uh_dport);
-	uint16_t sport = udp->uh_sport;
+	uint16_t sport = ntohs(udp->uh_sport);
 
 	// the validation provided is based on the ICMP header. We must compute the original based on the quoted IP/UDP
 	uint32_t inner_validation[VALIDATE_BYTES /
@@ -394,8 +408,9 @@ int udp_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	validate_gen(ip_inner->ip_src.s_addr, ip_inner->ip_dst.s_addr,
 		     udp->uh_dport,
 		     (uint8_t *)inner_validation);
-	uint16_t val = htons(inner_validation[0]);
-	if (sport != val) {
+	uint16_t val = inner_validation[0];
+	// we only use the lowest 12 bits, higher 4 belong to usec
+	if ((sport & 0x0FFF) != (val & 0x0FFF)) {
 		return PACKET_INVALID;
 	}
 	if (!check_dst_port(dport, num_ports, validation)) {
