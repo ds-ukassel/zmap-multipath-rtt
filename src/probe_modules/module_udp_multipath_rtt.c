@@ -258,7 +258,7 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	// get send time
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
-	log_debug("tcp_synscan_multipath", "tv_usec = %i [%x]", tv.tv_usec, tv.tv_usec);
+//	log_debug("tcp_synscan_multipath", "tv_usec = %i [%x]", tv.tv_usec, tv.tv_usec);
 
 	//encode 4 bits from time_us, and validation
 	udp_header->uh_sport = htons(encode_data_to_sport((uint32_t)tv.tv_usec, validation[0]));
@@ -276,7 +276,7 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 
 	//encode 16 bits from time_us
 	uint16_t crafted_cksum = (uint16_t) tv.tv_usec;
-	log_debug("tcp_synscan_multipath", "crafted_cksum [tv_usec] = %i", crafted_cksum);
+//	log_debug("tcp_synscan_multipath", "crafted_cksum [tv_usec] = %i", crafted_cksum);
 	uint16_t crafted_data = compute_data(udp_header->uh_sum, crafted_cksum);
 	memcpy(data, &crafted_data, 2);
 	if (crafted_cksum == 0x0000)
@@ -302,7 +302,7 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	return EXIT_SUCCESS;
 }
 
-void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
+void udp_multipath_process_packet(const u_char *packet, uint32_t len,
 			fieldset_t *fs, UNUSED uint32_t *validation,
 			struct timespec ts)
 {
@@ -352,6 +352,13 @@ void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
 
 		char *prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
 		char **macs = cachehash_get(ch, prefix, strlen(prefix));
+		//A proxy is responding, instead of the original
+		int is_proxy = 0;
+		if (macs == NULL){
+			prefix = get_prefix_from_ip(ip_inner->ip_dst.s_addr);
+			macs = cachehash_get(ch, prefix, strlen(prefix));
+			is_proxy = 1;
+		}
 		free(prefix);
 
 		//select mac address from mac address list based on mac_index in ack num
@@ -359,7 +366,11 @@ void udp_multipath_process_packet(const u_char *packet, UNUSED uint32_t len,
 		char *dst_macStr = macs[pos];
 		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
 
-		fs_add_constchar(fs, "classification", "icmp");
+		if(is_proxy){
+			fs_add_constchar(fs, "classification", "icmp-proxy");
+		} else {
+			fs_add_constchar(fs, "classification", "icmp");
+		}
 		fs_add_bool(fs, "success", 1);
 
 		fs_add_null(fs, "data");
