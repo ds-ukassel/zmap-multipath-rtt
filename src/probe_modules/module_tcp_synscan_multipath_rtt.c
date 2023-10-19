@@ -88,17 +88,17 @@ static inline uint32_t set_seq_num(long usec,
 				   long sec,
 				   unsigned int mac_index) {
 
-	if (mac_index > 15) {
+	if (mac_index > 31) {
 		log_fatal("tcp_synscan_multipath", "too many mac addresses. could not encode into 4 bit");
 	}
 	//mask microseconds
 	uint32_t usec_masked = (usec & 0x000FFFFF) << 12; //only last 20 bits are used in tv.usec
 
 	//mask mac_index
-	uint32_t mac_index_masked = (mac_index & 0xF) << 7;
+	uint32_t mac_index_masked = (mac_index & 0x1F) << 7;
 
-	//take least significant 7 bits from timestamp seconds
-	uint16_t seconds_masked = (uint16_t) (sec & 0x0000007F) << 1;
+	//take least significant 6 bits from timestamp seconds
+	uint32_t seconds_masked = (uint32_t) (sec & 0x0000003F) << 1;
 
 	//concat microseconds, mac_index and checksum by bitwise OR operation to form seq_num header field
 	uint32_t result = usec_masked | mac_index_masked | seconds_masked;
@@ -218,6 +218,13 @@ static int synscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 //			log_debug("tcp_synscan_multipath", "packet failed in recv(ack) == sent(seq) + 1 validation");
 			return PACKET_INVALID;
 		}
+		// RST must be also ack
+		if (tcp->th_flags & TH_RST) {
+			// RST but not ack, can't use it
+			if (htonl(tcp->th_ack) == (u_int32_t) 0) {
+				return PACKET_INVALID;
+			}
+		}
 		// validate that ack number has not been modified by middleware
 		if (__builtin_parity(ntohl(tcp->th_ack) - 1)){
 			log_debug("tcp_synscan_multipath", "wrong parity in ack field");
@@ -277,13 +284,13 @@ static void synscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		fs_add_uint64(fs, "window", (uint64_t)ntohs(tcp->th_win));
 
 		//mask seconds
-		uint32_t recv_timestamp_ts = (uint32_t) ts.tv_sec & 0x0000007F;
+		uint32_t recv_timestamp_ts = (uint32_t) ts.tv_sec & 0x0000003F;
 		//mask microseconds
 		uint32_t recv_timestamp_us = (uint32_t) (ts.tv_nsec / 1000) & 0x000FFFFF;
 		// parse sent time from response
 		uint64_t orig_seq = ((uint64_t)ntohl(tcp->th_ack) - 1);
 
-		uint32_t sent_timestamp_ts = (uint32_t) (orig_seq & 0x000000FE) >> 1;
+		uint32_t sent_timestamp_ts = (uint32_t) (orig_seq & 0x0000007E) >> 1;
 		uint32_t sent_timestamp_us = (uint32_t) orig_seq >> 12;
 
 		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
@@ -300,7 +307,7 @@ static void synscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		free(prefix);
 
 		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) (orig_seq & 0x00000F80) >> 8;
+		int pos = (int) (orig_seq & 0x00000F80) >> 7;
 		char *dst_macStr = macs[pos];
 		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
 
