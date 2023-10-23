@@ -15,8 +15,8 @@
 
 #include <errno.h>
 
-#include "../../lib/blocklist.h"
 #include "../../lib/includes.h"
+#include "../../lib/blocklist.h"
 #include "../../lib/xalloc.h"
 #include "../../lib/lockfd.h"
 #include "util.h"
@@ -27,15 +27,17 @@
 #include "aesrand.h"
 #include "state.h"
 #include "module_udp.h"
-#include "cachehash.h"
+//#include "cachehash.h"
+#include "hashmap.h"
 #include "module_icmp_echoscan_sweeproutes.h"
+#include "module_udp_multipath_rtt.h"
 
 #define MAX_UDP_PAYLOAD_LEN 65535
 #define ICMP_HEADER_SIZE 8
 
 static size_t udp_fixed_payload_len = 0;
 
-static cachehash *ch = NULL;
+static map_t hm = NULL;
 
 static int num_ports;
 static struct state_conf *myconf;
@@ -47,7 +49,7 @@ int udp_multipath_global_initialize(struct state_conf *conf) {
 	myconf = conf;
 	probes_count = conf->packet_streams;
 	num_ports = conf->source_port_last - conf->source_port_first + 1;
-	int res = init_macs_hashmap(conf, &ch);
+	int res = init_macs_hashmap(conf, &hm);
 	if (res) {
 		return EXIT_FAILURE;
 	} else {
@@ -59,8 +61,8 @@ int udp_multipath_global_cleanup(UNUSED struct state_conf *zconf,
 		       UNUSED struct state_send *zsend,
 		       UNUSED struct state_recv *zrecv)
 {
-	cachehash_free(ch, NULL);
-	ch = NULL;
+	hashmap_free(hm);
+	hm = NULL;
 	return EXIT_SUCCESS;
 }
 
@@ -226,7 +228,8 @@ int custom_icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
 	//   * Time exceeded (ICMP_TIME_EXCEEDED)
 	// In all of these cases, the IP header and first 8 bytes of the
 	// original packet are included in the responses and can be used
-	// to understand where the probe packet was sent.
+	// to understand where the probe packet was sent. However, only the
+	// ICMP_DEST_UNREACH will allow us to compute RTT from the quote.
 
 	// Check if the response was large enough to contain an IP header
 	const uint32_t min_len = 4 * ip_hdr->ip_hl + ICMP_HEADER_SIZE +
@@ -234,9 +237,12 @@ int custom_icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
 	if (len < min_len) {
 		return PACKET_INVALID;
 	}
-	// Check that ICMP response is one of these four
+	// Check that ICMP response is PORT UNREACHABLE
 	struct icmp *icmp = (struct icmp *)((char *)ip_hdr + 4 * ip_hdr->ip_hl);
 	if (icmp->icmp_type != ICMP_UNREACH) {
+		return PACKET_INVALID;
+	}
+	if (icmp->icmp_code != ICMP_UNREACH_PORT) {
 		return PACKET_INVALID;
 	}
 	struct ip *ip_inner = (struct ip *)((char *)icmp + ICMP_HEADER_SIZE);
@@ -276,7 +282,8 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 
 	//lookup macs for prefix
 	char *prefix = get_prefix_from_ip(dst_ip);
-	char **macs = cachehash_get(ch, prefix, strlen(prefix));
+	char **macs;
+	hashmap_get(hm, prefix, (any_t *) &macs);
 	if (macs == NULL) {
 		log_fatal("tcp_synscan_multipath", "no macs found for target ip");
 	}
@@ -349,6 +356,19 @@ int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	return EXIT_SUCCESS;
 }
 
+void fs_add_unsuccess(fieldset_t *fs) {
+	fs_add_null(fs, "sent_timestamp_ts");
+	fs_add_null(fs, "sent_timestamp_us");
+	fs_add_null(fs, "recv_timestamp_ts");
+	fs_add_null(fs, "recv_timestamp_us");
+	fs_add_null(fs, "rtt_us");
+	fs_add_null(fs, "eth_sent_payload_dst");
+	fs_add_constchar(fs, "classification", "udp-tampered");
+	fs_add_bool(fs, "success", 0);
+	fs_add_null(fs, "data");
+	fs_add_null_icmp(fs);
+}
+
 void udp_multipath_process_packet(const u_char *packet, uint32_t len,
 			fieldset_t *fs, UNUSED uint32_t *validation,
 			struct timespec ts)
@@ -381,16 +401,7 @@ void udp_multipath_process_packet(const u_char *packet, uint32_t len,
 	if (udp_len > 4095){
 		log_debug("udp_multipath", "quoted UDP len from %s is >4095 (%i), we can't have sent it",
 			  inet_ntoa(ip_hdr->ip_src), udp_len);
-		fs_add_null(fs, "sent_timestamp_ts");
-		fs_add_null(fs, "sent_timestamp_us");
-		fs_add_null(fs, "recv_timestamp_ts");
-		fs_add_null(fs, "recv_timestamp_us");
-		fs_add_null(fs, "rtt_us");
-		fs_add_null(fs, "eth_sent_payload_dst");
-		fs_add_constchar(fs, "classification", "icmp-tampered");
-		fs_add_bool(fs, "success", 0);
-		fs_add_null(fs, "data");
-		fs_add_null_icmp(fs);
+		fs_add_unsuccess(fs);
 	} else {
 
 		uint32_t high_usec = ((uint32_t) (ntohs(udp->uh_sport) & 0xF000)) << 4;
@@ -407,42 +418,48 @@ void udp_multipath_process_packet(const u_char *packet, uint32_t len,
 		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
 				  + (recv_timestamp_us - sent_timestamp_us);
 
-		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
-		fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
-		fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
-		fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
-		fs_add_uint64(fs, "rtt_us", rtt_us);
-
 		int is_proxy = 0;
 
 		//Check if a proxy is responding instead of the original host
 		if (ip_hdr->ip_src.s_addr != ip_inner->ip_dst.s_addr) {
 			is_proxy = 1;
 		}
-		//		char *outter_prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
+//		char *outter_prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
 		// get_prefix_from_ip uses inet_ntoa internally, which demands network byte order
 		char *inner_prefix = get_prefix_from_ip(ip_inner->ip_dst.s_addr);
-		char **macs = cachehash_get(ch, inner_prefix, strlen(inner_prefix));
+		char **macs;
+		hashmap_get(hm, inner_prefix, (any_t *) &macs);
 
 		//select mac address from mac address list based on mac_index in ack num
 		int pos = (int) ((udp_len) & 0x0F80) >> 7;
 		char *dst_macStr = macs[pos];
-		if (dst_macStr == NULL) {
-			log_fatal("udp_multipath", "dst %.*s has no MAC address for index %i",
+
+		int num_macs = 0;
+		while (macs[num_macs] != NULL) {
+			++num_macs;
+		}
+		if (pos > (num_macs - 1)) {
+			log_debug("udp_multipath", "dst %.*s has no MAC address for index %i",
 				  strlen(inner_prefix), inner_prefix, pos);
+			fs_add_unsuccess(fs);
+		}else {
+			fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
+			fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
+			fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
+			fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
+			fs_add_uint64(fs, "rtt_us", rtt_us);
+			fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
+			if (is_proxy) {
+				fs_add_constchar(fs, "classification", "icmp-proxy");
+			} else {
+				fs_add_constchar(fs, "classification", "icmp");
+			}
+			fs_add_bool(fs, "success", 1);
+
+			fs_add_null(fs, "data");
+			fs_populate_icmp_from_iphdr(ip_hdr, len, fs);
 		}
 		free(inner_prefix);
-		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
-
-		if (is_proxy) {
-			fs_add_constchar(fs, "classification", "icmp-proxy");
-		} else {
-			fs_add_constchar(fs, "classification", "icmp");
-		}
-		fs_add_bool(fs, "success", 1);
-
-		fs_add_null(fs, "data");
-		fs_populate_icmp_from_iphdr(ip_hdr, len, fs);
 	}
 }
 

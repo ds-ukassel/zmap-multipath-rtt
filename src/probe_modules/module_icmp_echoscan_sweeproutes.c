@@ -15,8 +15,8 @@
 #include <sys/time.h>
 
 #include "../../lib/includes.h"
+#include "hashmap.h"
 #include "../fieldset.h"
-#include "cachehash.h"
 #include "probe_modules.h"
 #include "packet.h"
 #include "validate.h"
@@ -28,7 +28,7 @@
 #define ICMP_TIMXCEED_UNREACH_HEADER_SIZE 8
 
 probe_module_t module_icmp_echoscan_sweeproutes;
-static cachehash *ch = NULL;
+static map_t hm = NULL;
 
 static struct state_conf *myconf;
 static int current_mac = 1;
@@ -249,7 +249,7 @@ int num_lines(const char *txt) {
 }
 
 
-int init_macs_hashmap(struct state_conf *conf, cachehash **mych){
+int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 
 	if (!(conf->probe_args && strlen(conf->probe_args) > 0))
 		return EXIT_FAILURE;
@@ -287,7 +287,7 @@ int init_macs_hashmap(struct state_conf *conf, cachehash **mych){
 	if (nLines == 0){
 		log_fatal("icmp echoscan sweeproutes", "could not parse route data file '%s', no line breaks.\n", args);
 	}
-	*mych = cachehash_init(nLines, NULL);
+	*myhm = hashmap_new();
 
 	//////////////////////////////
 	/// parse csv into 2d-array //
@@ -314,7 +314,7 @@ int init_macs_hashmap(struct state_conf *conf, cachehash **mych){
 		}
 		macs_array[line][len - 1] = NULL;
 
-		cachehash_put(*mych, parsed[line][0], strlen(parsed[line][0]), macs_array[line]);
+		hashmap_put(*myhm, parsed[line][0], macs_array[line]);
 	}
 
 	free(args);
@@ -325,7 +325,7 @@ int init_macs_hashmap(struct state_conf *conf, cachehash **mych){
 static int multi_egress_global_initialize(struct state_conf *conf) {
 	myconf = conf;
 	probes_count = conf->packet_streams;
-	int res = init_macs_hashmap(conf, &ch);
+	int res = init_macs_hashmap(conf, &hm);
 	if (res) {
 		return EXIT_FAILURE;
 	} else {
@@ -337,8 +337,8 @@ static int multi_egress_global_cleanup(UNUSED struct state_conf *zconf,
 				UNUSED struct state_send *zsend,
 				UNUSED struct state_recv *zrecv)
 {
-	cachehash_free(ch, NULL);
-	ch = NULL;
+	hashmap_free(hm);
+	hm = NULL;
 	return EXIT_SUCCESS;
 }
 
@@ -379,7 +379,8 @@ static int icmp_echo_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 	strncpy(prefix, ip_str, len);
 	prefix[len] = '\0';
 	//lookup macs for prefix
-	char **macs = cachehash_get(ch, prefix, strlen(prefix));
+	char **macs;
+	hashmap_get(hm, prefix, (any_t *) &macs);
 
 	free(ip_str);
 	free(prefix);

@@ -13,7 +13,7 @@
 #endif //ZMAP_MODULE_ICMP_ECHOSCAN_SWEEPROUTES_H
 
 #include "state.h"
-#include "cachehash.h"
+#include "hashmap.h"
 
 char **split_newlines(const char *txt, int nLines);
 
@@ -23,4 +23,4 @@ char **parse_csv(const char *line);
 
 int num_lines(const char *txt);
 
-int init_macs_hashmap(struct state_conf *conf, cachehash **mych);
+int init_macs_hashmap(struct state_conf *conf, map_t *myhm);
