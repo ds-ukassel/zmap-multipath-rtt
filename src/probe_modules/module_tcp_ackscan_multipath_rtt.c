@@ -9,12 +9,9 @@
 // probe module for performing TCP SYN scans
 
 #include <stdlib.h>
-#include <stdio.h>
-#include <stdint.h>
-#include <unistd.h>
+
 #include <string.h>
 #include <assert.h>
-#include <math.h>
 
 #include "../../lib/includes.h"
 #include "../fieldset.h"
@@ -23,15 +20,15 @@
 #include "validate.h"
 #include "util.h"
 #include "logger.h"
-#include "cachehash.h"
 #include "module_icmp_echoscan_sweeproutes.h"
 #include "module_tcp_synscan.h"
+#include "module_tcp_synscan_multipath_rtt.h"
 
 #define ZMAP_TCP_SYNSCAN_TCP_HEADER_LEN 24
 #define ZMAP_TCP_SYNSCAN_PACKET_LEN 58
 
 probe_module_t module_tcp_ackscan_multipath_rtt;
-static cachehash *ch = NULL;
+static map_t hm = NULL;
 
 static struct state_conf *myconf;
 static uint16_t num_source_ports;
@@ -45,7 +42,7 @@ static int ackscan_multipath_global_initialize(struct state_conf *conf)
 	probes_count = conf->packet_streams;
 	num_source_ports =
 		conf->source_port_last - conf->source_port_first + 1;
-	int res = init_macs_hashmap(conf, &ch);
+	int res = init_macs_hashmap(conf, &hm);
 	if (res) {
 		return EXIT_FAILURE;
 	} else {
@@ -57,8 +54,8 @@ static int synscan_global_cleanup(UNUSED struct state_conf *zconf,
 				UNUSED struct state_send *zsend,
 				UNUSED struct state_recv *zrecv)
 {
-	cachehash_free(ch, NULL);
-	ch = NULL;
+	hashmap_free(hm);
+	hm = NULL;
 	return EXIT_SUCCESS;
 }
 
@@ -149,7 +146,8 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 
 	//lookup macs for prefix
 	char *prefix = get_prefix_from_ip(dst_ip);
-	char **macs = cachehash_get(ch, prefix, strlen(prefix));
+	char **macs;
+	hashmap_get(hm, prefix, (any_t *) &macs);
 	if (macs == NULL) {
 		log_fatal("tcp_synscan_multipath", "no macs found for target ip");
 	}
@@ -181,11 +179,11 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 	//encode send time and mac index into source port
 //	uint16_t sport = set_src_port(tv.tv_sec, probe_num);
 
-	//encode send time nanoseconds and checksum in sequence number
+	//encode send time nanoseconds and checksum in ack
 	uint32_t tcp_ack = set_ack_num(tv.tv_usec, tv.tv_sec, pos);
 
-//	port_h_t sport = get_src_port(num_source_ports, probe_num, validation);
-	tcp_header->th_sport = htons(validation[0]);
+	port_h_t sport = get_src_port(num_macs, probe_num, validation);
+	tcp_header->th_sport = htons(sport);
 	tcp_header->th_dport = dport;
 	tcp_header->th_seq = tcp_seq;
 	tcp_header->th_ack = htonl(tcp_ack);
@@ -215,43 +213,45 @@ static int ackscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 	if (ip_hdr->ip_p == IPPROTO_TCP) {
 		struct tcphdr *tcp = get_tcp_header(ip_hdr, len);
 		if (!tcp) {
-			log_debug("tcp_synscan_multipath", "packet in validation not tcp");
+//			log_debug("tcp_ackscan_multipath", "packet in validation not tcp");
 			return PACKET_INVALID;
 		}
 		port_h_t sport = ntohs(tcp->th_sport);
-		port_h_t dport = tcp->th_dport;
-//		uint32_t ack_num = tcp->th_ack;
+		port_h_t dport = ntohs(tcp->th_dport);
 		// validate source port
 		if (!check_src_port(sport, ports)) {
-//			log_debug("tcp_synscan_multipath", "packet failed in src port validation");
+//			log_debug("tcp_ackscan_multipath", "packet failed in src port validation");
 			return PACKET_INVALID;
 		}
 
 		// check whether we'll ever send to this IP during the scan
 		if (!blocklist_is_allowed(*src_ip)) {
-//			log_debug("tcp_synscan_multipath", "packet not from whitelisted IP");
+//			log_debug("tcp_ackscan_multipath", "packet not from whitelisted IP");
 			return PACKET_INVALID;
 		}
-		if (dport != htons(validation[0])) {
-//			log_debug("tcp_synscan_multipath", "packet failed in recv(ack) == sent(seq) + 1 validation");
+		// validate destination port
+		char **macs;
+		char *prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
+		hashmap_get(hm, prefix, (any_t *) &macs);
+		if (macs == NULL){
 			return PACKET_INVALID;
 		}
-		// RST must be also ack
-		if (tcp->th_flags & TH_RST) {
-			// RST but not ack, can't use it
-			if (htonl(tcp->th_ack) == (u_int32_t) 0) {
-				return PACKET_INVALID;
-			}
+		free(prefix);
+		int num_macs = 0;
+		while (macs[num_macs] != NULL) {
+			++num_macs;
 		}
-		// validate that ack number has not been modified by middleware
-		if (__builtin_parity(ntohl(tcp->th_seq))){
-			log_debug("tcp_synscan_multipath", "wrong parity in ack field");
+		if (!custom_check_dst_port(dport, num_macs, validation)) {
+//			log_debug("tcp_synscan_multipath", "packet failed in dport validation");
+			return PACKET_INVALID;
+		}
+		if (htonl(tcp->th_seq) == (u_int32_t) 0) {
 			return PACKET_INVALID;
 		}
 	} else if (ip_hdr->ip_p == IPPROTO_ICMP) {
 		struct ip *ip_inner;
 		size_t ip_inner_len;
-		if (icmp_helper_validate(ip_hdr, len, sizeof(struct tcphdr),
+		if (custom_icmp_helper_validate(ip_hdr, len, sizeof(struct tcphdr),
 					 &ip_inner,
 					 &ip_inner_len) == PACKET_INVALID) {
 			return PACKET_INVALID;
@@ -266,14 +266,13 @@ static int ackscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 		// than the logic above because we're validating the probe packet
 		// rather than the response packet
 		port_h_t sport = ntohs(tcp->th_sport);
-		if (!check_src_port(sport, ports)) {
+		port_h_t dport = ntohs(tcp->th_dport);
+		if (!check_src_port(dport, ports)) {
 			return PACKET_INVALID;
 		}
-		port_h_t dport = ntohs(tcp->th_dport);
-		// unsure whether this is needed
-//		validate_gen(ip_hdr->ip_dst.s_addr, ip_inner->ip_dst.s_addr,
-//			     tcp->th_dport, (uint8_t *)validation);
-		if (dport != htons(validation[0])) {
+		validate_gen(ip_hdr->ip_dst.s_addr, ip_inner->ip_dst.s_addr,
+			     tcp->th_dport, (uint8_t *)validation);
+		if (!check_dst_port(sport, num_source_ports, validation)) {
 			return PACKET_INVALID;
 		}
 	} else {
@@ -292,6 +291,19 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 	fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
 	struct ip *ip_hdr = get_ip_header(packet, len);
 	assert(ip_hdr);
+
+	//mask seconds
+	uint32_t recv_timestamp_ts = (uint32_t) ts.tv_sec & 0x0000003F;
+	//mask microseconds
+	uint32_t recv_timestamp_us = (uint32_t) (ts.tv_nsec / 1000) & 0x000FFFFF;
+
+	uint32_t orig_ack;
+	uint32_t sent_timestamp_ts;
+	uint32_t sent_timestamp_us;
+	uint32_t rtt_us;
+
+	char **macs;
+
 	if (ip_hdr->ip_p == IPPROTO_TCP) {
 		struct tcphdr *tcp = get_tcp_header(ip_hdr, len);
 		assert(tcp);
@@ -301,17 +313,13 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		fs_add_uint64(fs, "acknum", (uint64_t)ntohl(tcp->th_ack));
 		fs_add_uint64(fs, "window", (uint64_t)ntohs(tcp->th_win));
 
-		//mask seconds
-		uint32_t recv_timestamp_ts = (uint32_t) ts.tv_sec & 0x0000003F;
-		//mask microseconds
-		uint32_t recv_timestamp_us = (uint32_t) (ts.tv_nsec / 1000) & 0x000FFFFF;
 		// parse sent time from response
-		uint64_t orig_ack = ((uint64_t)ntohl(tcp->th_seq));
+		orig_ack = ((uint64_t)ntohl(tcp->th_seq));
 
-		uint32_t sent_timestamp_ts = (uint32_t) (orig_ack & 0x0000007E) >> 1;
-		uint32_t sent_timestamp_us = (uint32_t) orig_ack >> 12;
+		sent_timestamp_ts = (uint32_t) (orig_ack & 0x0000007E) >> 1;
+		sent_timestamp_us = (uint32_t) orig_ack >> 12;
 
-		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
+		rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
 			+ (recv_timestamp_us - sent_timestamp_us);
 
 		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
@@ -319,22 +327,43 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
 		fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
 		fs_add_uint64(fs, "rtt_us", rtt_us);
-
-		char *prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
-		char **macs = cachehash_get(ch, prefix, strlen(prefix));
-		free(prefix);
-
-		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) (orig_ack & 0x00000F80) >> 7;
-		char *dst_macStr = macs[pos];
-		fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
-
-		if (tcp->th_flags & TH_RST) { // RST packet
-			fs_add_constchar(fs, "classification", "rst");
-			fs_add_bool(fs, "success", 1);
-		} else { // SYN, SYNACK packet
-			fs_add_constchar(fs, "classification", "synack");
+		if (__builtin_parity(orig_ack)) {
+			log_debug("tcp_ackscan_multipath", "wrong parity in ack field");
+			fs_add_null(fs, "eth_sent_payload_dst");
+			fs_add_constchar(fs, "classification", "tcp-tampered");
 			fs_add_bool(fs, "success", 0);
+		} else {
+			char *prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
+			hashmap_get(hm, prefix, (any_t *) &macs);
+			free(prefix);
+
+
+			int num_macs = 0;
+			while (macs[num_macs] != NULL) {
+				++num_macs;
+			}
+
+			//select mac address from mac address list based on mac_index in ack num
+			int pos = (int) (orig_ack & 0x00000F80) >> 7;
+
+			char *dst_macStr = macs[pos];
+
+			if (pos > (num_macs - 1)) {
+				log_debug("tcp_ackscan_multipath",
+					  "dst %s has no MAC address for index %i [ACK=0x%x, flags=0x%x]",
+					  inet_ntoa(ip_hdr->ip_src), pos, orig_ack, tcp->th_flags);
+				fs_add_null(fs, "eth_sent_payload_dst");
+				fs_add_constchar(fs, "classification", "tcp-tampered");
+				fs_add_bool(fs, "success", 0);
+			} else {
+				fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
+				if (tcp->th_flags & TH_RST) { // RST packet
+					fs_add_constchar(fs, "classification", "rst");
+				} else { // SYNACK packet
+					fs_add_constchar(fs, "classification", "synack");
+				}
+				fs_add_bool(fs, "success", 1);
+			}
 		}
 		fs_add_null_icmp(fs);
 
@@ -345,9 +374,56 @@ static void ackscan_multipath_process_packet(const u_char *packet, UNUSED uint32
 		fs_add_null(fs, "seqnum");
 		fs_add_null(fs, "acknum");
 		fs_add_null(fs, "window");
-		// global
-		fs_add_constchar(fs, "classification", "icmp");
-		fs_add_bool(fs, "success", 0);
+
+
+		struct icmp *icmp = (struct icmp *)((char *)ip_hdr + 4 * ip_hdr->ip_hl);
+		struct ip *ip_inner = (struct ip *)((char *)icmp + ICMP_HEADER_SIZE);
+		size_t inner_packet_len = len - (4 * ip_hdr->ip_hl + ICMP_HEADER_SIZE);
+		struct tcphdr *tcp = get_tcp_header(ip_inner, inner_packet_len);
+
+		// parse sent time from the quoted IP packet in the ICMP response
+		orig_ack = ntohl(tcp->th_seq);
+
+		sent_timestamp_ts = (uint32_t) (orig_ack & 0x0000007E) >> 1;
+		sent_timestamp_us = (uint32_t) orig_ack >> 12;
+
+		rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
+			 + (recv_timestamp_us - sent_timestamp_us);
+
+		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
+		fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
+		fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
+		fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
+		fs_add_uint64(fs, "rtt_us", rtt_us);
+
+		char *prefix = get_prefix_from_ip(ip_inner->ip_dst.s_addr);
+		hashmap_get(hm, prefix, (any_t *) &macs);
+		free(prefix);
+
+		int num_macs = 0;
+		while (macs[num_macs] != NULL) {
+			++num_macs;
+		}
+
+		//select mac address from mac address list based on mac_index in ack num
+		int pos = (int) (orig_ack & 0x00000F80) >> 7;
+
+		char *dst_macStr = macs[pos];
+
+
+
+		if (pos > (num_macs - 1)){
+			fs_add_null(fs, "eth_sent_payload_dst");
+			log_debug("tcp_ackscan_multipath", "dst %s has no MAC address for index %i [ACK=0x%x, flags=0x%x]",
+				  inet_ntoa(ip_inner->ip_dst), pos, orig_ack, tcp->th_flags);
+			fs_add_constchar(fs, "classification", "icmp-tampered");
+			fs_add_bool(fs, "success", 0);
+		}else {
+			fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
+			// global
+			fs_add_constchar(fs, "classification", "icmp");
+			fs_add_bool(fs, "success", 1);
+		}
 		// icmp
 		fs_populate_icmp_from_iphdr(ip_hdr, len, fs);
 	}
