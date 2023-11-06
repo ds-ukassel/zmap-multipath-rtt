@@ -182,7 +182,7 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 	//encode send time nanoseconds and checksum in ack
 	uint32_t tcp_ack = set_ack_num(tv.tv_usec, tv.tv_sec, pos);
 
-	port_h_t sport = get_src_port(num_macs, probe_num, validation);
+	port_h_t sport = get_src_port(num_source_ports, probe_num, validation);
 	tcp_header->th_sport = htons(sport);
 	tcp_header->th_dport = dport;
 	tcp_header->th_seq = tcp_seq;
@@ -241,7 +241,7 @@ static int ackscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 		while (macs[num_macs] != NULL) {
 			++num_macs;
 		}
-		if (!custom_check_dst_port(dport, num_macs, validation)) {
+		if (!custom_check_dst_port(dport, num_macs, num_source_ports, validation)) {
 //			log_debug("tcp_synscan_multipath", "packet failed in dport validation");
 			return PACKET_INVALID;
 		}

@@ -115,22 +115,20 @@ static char *get_prefix_from_ip(ipaddr_n_t ip) {
 	return prefix;
 }
 
-int custom_check_dst_port(uint16_t port, int num_macs,
+int custom_check_dst_port(uint16_t port, int num_macs, int num_ports,
 					uint32_t *validation) {
 	if (port > zconf.source_port_first + num_macs || port < zconf.source_port_first) {
 		return 0;
 	}
+	uint32_t to_validate = port - zconf.source_port_first;
+	int32_t min = validation[1] % num_ports;
+	int32_t max = (validation[1] + num_macs - 1) % num_ports;
 
-	int32_t to_validate = port - zconf.source_port_first;
-
-	int k = 0;
-	while(k <= num_macs){
-		if (to_validate == ((validation[1]+k) % num_macs)){
-			return 1;
-		}
-		++k;
+	if (min <= max) {
+		return (to_validate <= max && to_validate >= min);
+	} else {
+		return (to_validate <= max ^ to_validate >= min);
 	}
-	return 0;
 }
 
 static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
@@ -183,7 +181,7 @@ static int synscan_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t 
 	//encode send time and mac index in sequence number
 	uint32_t tcp_seq = set_seq_num(tv.tv_usec, tv.tv_sec, pos);
 
-	port_h_t sport = get_src_port(num_macs, probe_num, validation);
+	port_h_t sport = get_src_port(num_source_ports, probe_num, validation);
 	tcp_header->th_sport = htons(sport);
 	tcp_header->th_dport = dport;
 	tcp_header->th_seq = htonl(tcp_seq);
@@ -241,7 +239,7 @@ static int synscan_multipath_validate_packet(const struct ip *ip_hdr, uint32_t l
 		while (macs[num_macs] != NULL) {
 			++num_macs;
 		}
-		if (!custom_check_dst_port(dport, num_macs, validation)) {
+		if (!custom_check_dst_port(dport, num_macs, num_source_ports, validation)) {
 			log_debug("tcp_synscan_multipath", "packet failed in dport validation");
 			return PACKET_INVALID;
 		}
