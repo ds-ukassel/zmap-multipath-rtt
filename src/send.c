@@ -393,6 +393,7 @@ int send_run(sock_t st, shard_t *s)
 					     (uint8_t *)validation);
 				uint8_t ttl = zconf.probe_ttl;
 				size_t length = 0;
+				// i is the probe_num
 				zconf.probe_module->make_packet(
 				    buf, &length, src_ip, current_ip,
 				    htons(current_port), ttl, validation, i,

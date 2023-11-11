@@ -55,6 +55,9 @@ struct state_conf {
 	// terminating
 	uint64_t max_targets;
 	// maximum number of seconds that scanner will run before terminating
+	uint32_t multipath_total_packets;
+	// total number of packets to be sent in a multipath scan which is
+	// not limited by max_targets.
 	uint32_t max_runtime;
 	// maximum number of results before terminating
 	uint64_t max_results;
@@ -164,6 +167,7 @@ struct state_send {
 	uint32_t max_index;
 	uint16_t max_port_index;
 	uint8_t **list_of_ips_pbm;
+    	uint32_t multipath_total_packets;
 };
 extern struct state_send zsend;
 

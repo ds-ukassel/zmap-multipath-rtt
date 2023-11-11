@@ -251,6 +251,8 @@ int num_lines(const char *txt) {
 
 int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 
+	int multipath_total_packets = 0;
+
 	if (!(conf->probe_args && strlen(conf->probe_args) > 0))
 		return EXIT_FAILURE;
 
@@ -308,6 +310,14 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 		while( parsed[line][len] != NULL){
 			len++;
 		}
+		if (len-1 > 15){
+			log_warn("init_macs_hashmap",
+				  "Macmap.csv line %i has more addresses (%i) than encodable (4 bits). It was truncated",
+				  line, len-1);
+			len = 16;
+		}
+
+		multipath_total_packets += (len - 1);
 		macs_array[line] = xmalloc(len * sizeof(char *));
 		for (int column = 1; column < len; column += 1) {
 			macs_array[line][column - 1] = parsed[line][column];
@@ -316,6 +326,7 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 
 		hashmap_put(*myhm, parsed[line][0], macs_array[line]);
 	}
+	zconf.multipath_total_packets = multipath_total_packets;
 
 	free(args);
 	free(parsed);

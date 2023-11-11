@@ -653,7 +653,7 @@ int main(int argc, char *argv[])
 						  "Otherwise, some generated probe packets will be identical.", zconf.packet_streams,
 					  zconf.source_port_first, zconf.source_port_last,
 					  (zconf.source_port_last - zconf.source_port_first) + 1);
-			} else if (((float)zconf.packet_streams / (float)num_source_ports) < 0.1) {
+			} else if (((float)zconf.packet_streams / (float)num_source_ports) > 0.1) {
 				log_warn("zmap", "ZMap is configured to use a relatively small number"
 						 " of source ports (fewer than 10x the number of probe packets per target ip/port),"
 						 " which limits the entropy that ZMap has available for "
@@ -932,6 +932,10 @@ int main(int argc, char *argv[])
 	}
 	if (zconf.max_targets) {
 		zsend.max_targets = zconf.max_targets;
+	} else{
+		if (zconf.multipath_total_packets) {
+			zsend.multipath_total_packets = zconf.multipath_total_packets;
+		}
 	}
 #ifndef PFRING
 	// Set the correct number of threads, default to num_cores - 1

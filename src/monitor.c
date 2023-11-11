@@ -125,6 +125,13 @@ double compute_remaining_time(double age, uint64_t packets_sent,
 	if (!zsend.complete) {
 		double remaining[] = {INFINITY, INFINITY, INFINITY, INFINITY,
 				      INFINITY};
+		if (zsend.multipath_total_packets){
+			double done =
+				(double)packets_sent /
+				((uint64_t)zsend.multipath_total_packets /
+				zconf.total_shards);
+			return (1. - done) * (age / done) + zconf.cooldown_secs;
+		}
 		if (zsend.list_of_ips_pbm) {
 			// Estimate progress using group iterations
 			double done =

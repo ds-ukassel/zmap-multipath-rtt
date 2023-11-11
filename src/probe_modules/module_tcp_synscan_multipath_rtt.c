@@ -117,7 +117,7 @@ static char *get_prefix_from_ip(ipaddr_n_t ip) {
 
 int custom_check_dst_port(uint16_t port, int num_macs, int num_ports,
 					uint32_t *validation) {
-	if (port > zconf.source_port_first + num_macs || port < zconf.source_port_first) {
+	if (port > zconf.source_port_last || port < zconf.source_port_first) {
 		return 0;
 	}
 	uint32_t to_validate = port - zconf.source_port_first;
