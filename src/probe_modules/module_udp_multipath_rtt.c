@@ -263,6 +263,16 @@ int custom_icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
 	return PACKET_VALID;
 }
 
+// Returns 0 if dst_port is outside the expected valid range, non-zero otherwise
+static inline int custom_check_dst_port(uint16_t port)
+{
+	if (port > zconf.source_port_last || port < zconf.source_port_first) {
+		return 0;
+	} else {
+		return 1;
+	}
+}
+
 
 int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 		    ipaddr_n_t dst_ip, port_n_t dport, uint8_t ttl,
@@ -495,7 +505,7 @@ int udp_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	if ((sport & 0x0FFF) != (val & 0x0FFF)) {
 		return PACKET_INVALID;
 	}
-	if (!check_dst_port(dport, num_ports, validation)) {
+	if (!custom_check_dst_port(dport)) {
 		return PACKET_INVALID;
 	}
 	return PACKET_VALID;
