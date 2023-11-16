@@ -244,17 +244,14 @@ char *make_ip_str(uint32_t ip)
 // Note: caller must free return value
 char *make_eth_str(uint8_t* eth_addr)
 {
-	const char *temp = xmalloc(64*sizeof(char*));
-	sprintf(temp, "%02x:%02x:%02x:%02x:%02x:%02x",
+	char *retv = xmalloc((64 + 1)*sizeof(char*));
+	sprintf(retv, "%02x:%02x:%02x:%02x:%02x:%02x\0",
 		(int)((unsigned char *)eth_addr)[0],
 		(int)((unsigned char *)eth_addr)[1],
 		(int)((unsigned char *)eth_addr)[2],
 		(int)((unsigned char *)eth_addr)[3],
 		(int)((unsigned char *)eth_addr)[4],
 		(int)((unsigned char *)eth_addr)[5]);
-	int q = (int)((unsigned char *)eth_addr)[0];
-	char *retv = xmalloc(strlen(temp) + 1);
-	strcpy(retv, temp);
 	return retv;
 }
 
