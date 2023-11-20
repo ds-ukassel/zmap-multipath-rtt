@@ -932,10 +932,6 @@ int main(int argc, char *argv[])
 	}
 	if (zconf.max_targets) {
 		zsend.max_targets = zconf.max_targets;
-	} else{
-		if (zconf.multipath_total_packets) {
-			zsend.multipath_total_packets = zconf.multipath_total_packets;
-		}
 	}
 #ifndef PFRING
 	// Set the correct number of threads, default to num_cores - 1

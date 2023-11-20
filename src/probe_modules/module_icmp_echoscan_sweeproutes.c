@@ -277,8 +277,9 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 	fseek(file, 0, SEEK_SET);
 
 	/* Allocate memory to the array */
-	char *routes_csv = (char *) xmalloc(size * sizeof(char));
-	fread(routes_csv, 1, size, file);
+	char *routes_csv = (char *) xmalloc((size + 1) * sizeof(char));
+	size_t x = fread(routes_csv, 1, size, file);
+	routes_csv[x] = '\0';
 	fclose(file);
 
 	//get lines from raw csv
@@ -310,14 +311,16 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 		while( parsed[line][len] != NULL){
 			len++;
 		}
-		if (len-1 > 15){
-			log_warn("init_macs_hashmap",
-				  "Macmap.csv line %i has more addresses (%i) than encodable (4 bits). It was truncated",
-				  line, len-1);
-			len = 16;
+		if (strcmp(zconf.probe_module->name, "icmp_echoscan_sweeproutes")){
+			if (len-1 > 15){
+				log_warn("init_macs_hashmap",
+					 "Macmap.csv line %i has more addresses (%i) than encodable (4 bits). It was truncated",
+					 line, len-1);
+				len = 16;
+			}
 		}
 
-		multipath_total_packets += (len - 1);
+		multipath_total_packets += (len - 1)*255;
 		macs_array[line] = xmalloc(len * sizeof(char *));
 		for (int column = 1; column < len; column += 1) {
 			macs_array[line][column - 1] = parsed[line][column];
@@ -326,9 +329,14 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 
 		hashmap_put(*myhm, parsed[line][0], macs_array[line]);
 	}
-	zconf.multipath_total_packets = multipath_total_packets;
-
+	if (!zconf.max_targets){
+		zconf.multipath_total_packets = multipath_total_packets;
+	}
 	free(args);
+
+	for (int i = 0; i < nLines; i += 1) {
+		free(parsed[i]);
+	}
 	free(parsed);
 	return  EXIT_SUCCESS;
 }
@@ -532,7 +540,9 @@ static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
 	struct icmp_payload_for_rtt *payload =
 		(struct icmp_payload_for_rtt *) (((char *) icmp_hdr) + 8);
 
-	fs_add_string(fs, "eth_sent_payload_dst", make_eth_str(payload->ether_dhost), 1);
+	char * egress_eth = make_eth_str(payload->ether_dhost);
+	log_debug("icmp_echo_process_packet", "The pointer value is: %p and value: %x", egress_eth, *egress_eth);
+	fs_add_string(fs, "eth_sent_payload_dst", egress_eth, 1);
 	fs_add_string(fs, "ether_shost", make_eth_str(eth_header->ether_shost), 1);
 	fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
 
