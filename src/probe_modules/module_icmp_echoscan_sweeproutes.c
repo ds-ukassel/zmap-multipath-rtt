@@ -541,7 +541,6 @@ static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
 		(struct icmp_payload_for_rtt *) (((char *) icmp_hdr) + 8);
 
 	char * egress_eth = make_eth_str(payload->ether_dhost);
-	log_debug("icmp_echo_process_packet", "The pointer value is: %p and value: %x", egress_eth, *egress_eth);
 	fs_add_string(fs, "eth_sent_payload_dst", egress_eth, 1);
 	fs_add_string(fs, "ether_shost", make_eth_str(eth_header->ether_shost), 1);
 	fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
