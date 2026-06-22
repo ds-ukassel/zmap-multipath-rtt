@@ -106,7 +106,6 @@ set(ZBLSOURCES
     zblocklist.c
     zbopt_compat.c
     "${CMAKE_CURRENT_BINARY_DIR}/zbopt.h"
-        probe_modules/module_udp_multipath_rtt.c
 )
 
 set(ZITSOURCES
