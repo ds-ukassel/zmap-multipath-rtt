@@ -263,9 +263,9 @@ int init_macs_hashmap(struct state_conf *conf, map_t *myhm){
 	// open route file
 	FILE *file = fopen(args, "rb");
 	if (!file) {
-		free(args);
 		log_fatal("icmp echoscan sweeproutes", "could not open route data file '%s'\n",
-			  args);
+		          args);
+		free(args);
 		return EXIT_FAILURE;
 	}
 
