@@ -1,42 +1,124 @@
-ZMap: The Internet Scanner
-==========================
+# ZMap: The Internet Scanner (Multipath / RTT fork)
 
-![Build Status](https://github.com/zmap/zmap/actions/workflows/cmake.yml/badge.svg)
+> **This is a research fork of [ZMap](https://github.com/zmap/zmap).**
+> It is **not** kept in sync with upstream Zmap.
+> On top of the original tool it adds four probe modules for
+> **multipath scanning with per-path round-trip-time (RTT) measurement**,
+> developed for the SIGCOMM 2026 paper
+> *"LARS: Keeping local traffic local with Latency-Aware Route Servers at IXPs."*
+> For the original, up-to-date tool, please use [zmap/zmap](https://github.com/zmap/zmap).
 
 ZMap is a fast single packet network scanner designed for Internet-wide network
 surveys. On a typical desktop computer with a gigabit Ethernet connection, ZMap
-is capable scanning the entire public IPv4 address space on a single port in 
-under 45 minutes. With a 10gigE connection and [PF_RING](http://www.ntop.org/products/packet-capture/pf_ring/),
-ZMap can scan the IPv4 address space in under 5 minutes.
+is capable of scanning the entire public IPv4 address space on a single port in
+under 45 minutes. 
 
-ZMap operates on GNU/Linux, Mac OS, and BSD. ZMap currently has fully implemented
-probe modules for TCP SYN scans, ICMP, DNS queries, UPnP, BACNET, and can send a
-large number of [UDP probes](https://github.com/zmap/zmap/blob/master/examples/udp-probes/README).
-If you are looking to do more involved scans, e.g., banner grab or TLS handshake, 
-take a look at [ZGrab 2](https://github.com/zmap/zgrab2), ZMap's sister project that performs stateful application-layer handshakes.
+Multipath probe modules
+-----------------------
+
+This fork adds four probe modules that send each probe out over **multiple
+egress next-hop interfaces** and recover the **per-path RTT** of every response.
+They are intended to be run from an IXP (or any vantage point with several
+next hops toward a destination /24) to measure, per destination
+prefix, the latency of each available path — the measurement substrate used by
+the LARS route server.
+
+| Module (`-M`)                  | L4   | Port arg | Source files                                              |
+| ------------------------------ | ---- | -------- | --------------------------------------------------------- |
+| `icmp_echoscan_sweeproutes`    | ICMP | no       | `src/probe_modules/module_icmp_echoscan_sweeproutes.c`    |
+| `tcp_synscan_multipath_rtt`    | TCP  | yes      | `src/probe_modules/module_tcp_synscan_multipath_rtt.c`    |
+| `tcp_ackscan_multipath_rtt`    | TCP  | yes      | `src/probe_modules/module_tcp_ackscan_multipath_rtt.c`    |
+| `udp_multipath_rtt`            | UDP  | yes      | `src/probe_modules/module_udp_multipath_rtt.c`            |
+
+All four modules share the same input convention:
+
+* They take **no target port** for ICMP, and a **destination port** (`-p`) for
+  the TCP and UDP modules.
+* They all accept a **route table** via `--probe-args=<path-to-csv>`.
+* For every destination address they look the corresponding `/24` up in the
+  route table, then emit one probe **per egress MAC** listed for that prefix,
+  varying the Ethernet destination address and encoding the send timestamp
+  (and, for TCP/UDP, the egress index) into header fields so the response can be
+  tied back to the path it took.
+* Each module emits an `rtt_us` field (round-trip time in microseconds), an
+  `eth_sent_payload_dst` field (the egress MAC the probe was sent to), plus the
+  usual classification/success fields.
+
+### Route table format
+
+`--probe-args` points to a CSV file with one line per destination `/24`. The
+first column is the prefix written as `a.b.c` **without the trailing octet or
+dot** (i.e. the /24 of the scanned targets with the last octet removed), and
+every subsequent column is a next-hop Ethernet (MAC) address to send probes out
+of:
+
+```
+10.0.0,00:11:22:33:44:55,00:11:22:33:44:66
+10.0.1,00:11:22:33:44:55,00:11:22:33:44:77,00:11:22:33:44:88
+198.51.100,00:aa:bb:cc:dd:ee
+```
+
+Each target IP in `10.0.0.0/24` will be probed once per MAC listed for `10.0.0`.
+The TCP and UDP modules encode the egress index into a few header bits and
+truncate longer lists to **15 MACs** per prefix (with a warning); the ICMP
+module stores the egress MAC in the probe payload and has no such small limit.
+
+### Example: ICMP multipath route sweep
+
+The following scans `10.0.0.0/24` sending one ICMP echo request per egress next
+hop listed in `routes.csv`, and writes the per-path RTT of each reply to
+`results.csv`:
+
+```sh
+sudo zmap -M icmp_echoscan_sweeproutes \
+    --probe-args=routes.csv \
+    -i eth0 -r 10000 \
+    -O csv -f saddr,dst_raw,rtt_us,eth_sent_payload_dst,classification,success \
+    -o results.csv \
+    10.0.0.0/24
+```
+
+Example `routes.csv` for the target above:
+
+```
+10.0.0,00:11:22:33:44:55,00:11:22:33:44:66
+```
+
+The TCP SYN / ACK and UDP modules are invoked the same way, additionally passing
+a destination port with `-p <port>`. List the available probe modules and their
+fields with `zmap --list-probe-modules` and `-M <module> --list-output-fields`.
 
 Installation
 ------------
 
-The latest stable release of ZMap is version 3.0.0 and supports Linux, macOS, and
-BSD.
-
 **Instructions on building ZMap from source** can be found in [INSTALL](INSTALL.md).
+In short, install the dependencies listed there (CMake, GMP, gengetopt, libpcap,
+flex, byacc, json-c, libunistring, libjudy, pkg-config — plus libdnet on macOS),
+then:
 
-Usage
------
+```sh
+cmake .
+make -j4
+sudo make install
+```
 
-A guide to using ZMap is found in our [GitHub Wiki](https://github.com/zmap/zmap/wiki).
+Citation
+--------
 
-Architecture
-------------
+If you use this fork's multipath modules for published research, please cite the
+LARS paper:
 
-More information about ZMap's architecture and a comparison with other tools can be found in these two research papers:
+```
+@inproceedings{lars2026,
+  title     = {{LARS}: Keeping local traffic local with Latency-Aware Route Servers at {IXPs}},
+  author    = {de Andres Hernandez, David and Alhamwy, Yasin and Wagner, Daniel and
+               Stephan, Maximilian and Wichtlhuber, Matthias and Hohlfeld, Oliver},
+  booktitle = {Proceedings of the ACM SIGCOMM Conference},
+  year      = {2026}
+}
+```
 
- * [ZMap: Fast Internet-Wide Scanning and its Security Applications](https://zmap.io/paper.pdf)
- * [Zippier ZMap: Internet-Wide Scanning at 10 Gbps](https://jhalderm.com/pub/papers/zmap10gig-woot14.pdf)
-
-If you use ZMap for published research, please cite the original research paper:
+Please also cite the original ZMap research paper on which this fork is based:
 
 ```
 @inproceedings{durumeric2013zmap,
@@ -50,7 +132,11 @@ If you use ZMap for published research, please cite the original research paper:
 License and Copyright
 ---------------------
 
-ZMap Copyright 2023 Regents of the University of Michigan
+ZMap Copyright 2013 Regents of the University of Michigan.
+
+The multipath / RTT probe modules (`module_icmp_echoscan_sweeproutes`,
+`module_tcp_synscan_multipath_rtt`, `module_tcp_ackscan_multipath_rtt`, and
+`module_udp_multipath_rtt`) are Copyright 2023 DE-CIX Management GmbH.
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use
 this file except in compliance with the License. You may obtain a copy of the
@@ -58,5 +144,5 @@ License at http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software distributed
 under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied. See LICENSE for the specific
-language governing permissions and limitations under the License.
+CONDITIONS OF ANY KIND, either express or implied. See [LICENSE](LICENSE) for the
+specific language governing permissions and limitations under the License.
