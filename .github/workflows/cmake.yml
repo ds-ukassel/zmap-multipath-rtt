@@ -12,28 +12,28 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-20.04
-    container:
-      image: ghcr.io/zmap/builder:2023-09-10
-      volumes:
-        - ${{github.workspace}}:/zmap
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
-      - name: Make build directory
-        run: mkdir -p /zmap/build
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libgmp3-dev gengetopt \
+            libpcap-dev flex byacc libjson-c-dev libjudy-dev pkg-config \
+            libunistring-dev
 
       - name: Configure CMake
-        working-directory: /zmap/build
-        # Configure CMake in a 'build' subdirectory.
-        run: cmake -DENABLE_DEVELOPMENT=${{env.ENABLE_DEVELOPMENT}} -DENABLE_LOG_TRACE=${{env.ENABLE_LOG_TRACE}} /zmap
+        # CMAKE_POLICY_VERSION_MINIMUM lets CMake >= 4 accept the project's
+        # old cmake_minimum_required; older CMake versions ignore it.
+        run: >
+          cmake -B build
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          -DENABLE_DEVELOPMENT=${{ env.ENABLE_DEVELOPMENT }}
+          -DENABLE_LOG_TRACE=${{ env.ENABLE_LOG_TRACE }}
 
       - name: Build
-        working-directory: /zmap/build
-        # Build your program with the given configuration
-        run: make
+        run: cmake --build build --parallel "$(nproc)"
 
       - name: Check Manpages
-        working-directory: /zmap
         run: python3 ./scripts/check_manfile.py
-
