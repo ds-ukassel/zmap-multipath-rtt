@@ -88,6 +88,37 @@ The TCP SYN / ACK and UDP modules are invoked the same way, additionally passing
 a destination port with `-p <port>`. List the available probe modules and their
 fields with `zmap --list-probe-modules` and `-M <module> --list-output-fields`.
 
+### Interpreting the output
+
+* Only rows with `success=1` carry a decoded RTT and egress MAC.
+* ICMP module: RTT and `eth_sent_payload_dst` come from the probe payload, which
+  only echo replies carry. ICMP errors (`unreach`, `timxceed`, ...) and echo
+  replies whose payload was truncated (`echoreply-truncated`) have empty
+  `rtt_us`, `sent_timestamp_*`, `dst_raw` and `eth_sent_payload_dst`.
+* TCP/UDP modules: responses whose encoded fields do not decode (bad parity or
+  unknown MAC index) are classified `tcp-tampered` / `icmp-tampered` /
+  `udp-tampered` and have empty timing fields.
+* The TCP and UDP modules encode only 6 (TCP) or 7 (UDP) bits of the send
+  second, so RTTs are valid up to 64 s and 128 s respectively.
+
+### Testing the multipath modules
+
+`test/multipath_lab/multipath_lab.sh` builds a small virtual network (a scanner,
+two routers adding 5 ms and 25 ms of delay, and a target) inside an
+unprivileged user/network namespace, runs all four modules against it and
+checks the per-path RTTs and classifications, including ICMP-error responses,
+truncated echo replies and the seconds-counter wrap. No root privileges are
+needed and the host network is not touched. Requirements: `iproute2` (`ip`,
+`tc` with netem), `nft`, `socat`, `python3` and unprivileged user namespaces.
+
+```sh
+test/multipath_lab/multipath_lab.sh ./src/zmap
+```
+
+It takes up to about 2.5 minutes, because the seconds-wrap test waits for a
+specific second; set `MPLAB_SKIP_WRAP=1` to skip it. Every check prints
+`PASS`/`FAIL`, and the exit status is non-zero if any check fails.
+
 Installation
 ------------
 
