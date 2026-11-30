@@ -263,16 +263,6 @@ int custom_icmp_helper_validate(const struct ip *ip_hdr, uint32_t len,
 	return PACKET_VALID;
 }
 
-// Returns 0 if dst_port is outside the expected valid range, non-zero otherwise
-static inline int custom_check_dst_port(uint16_t port)
-{
-	if (port > zconf.source_port_last || port < zconf.source_port_first) {
-		return 0;
-	} else {
-		return 1;
-	}
-}
-
 
 int udp_multipath_make_packet(void *buf, size_t *buf_len, ipaddr_n_t src_ip,
 		    ipaddr_n_t dst_ip, port_n_t dport, uint8_t ttl,
@@ -388,94 +378,82 @@ void udp_multipath_process_packet(const u_char *packet, uint32_t len,
 	fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
 	struct ip *ip_hdr = get_ip_header(packet, len);
 	assert(ip_hdr);
+	// len covers the whole frame; validate_packet already checked that the
+	// ICMP error quotes the full IP + UDP header of our probe
+	uint32_t ip_len = len - sizeof(struct ether_header);
 
 	struct icmp *icmp = (struct icmp *)((char *)ip_hdr + 4 * ip_hdr->ip_hl);
 	struct ip *ip_inner = (struct ip *)((char *)icmp + ICMP_HEADER_SIZE);
-	size_t inner_packet_len = len - (4 * ip_hdr->ip_hl + ICMP_HEADER_SIZE);
+	size_t inner_packet_len = ip_len - (4 * ip_hdr->ip_hl + ICMP_HEADER_SIZE);
 
-	//mask seconds
+	// the probe carries 7 bits of seconds and 20 bits of microseconds
 	uint32_t recv_timestamp_ts = (uint32_t) ts.tv_sec & 0x0000007F;
-	//mask microseconds
 	uint32_t recv_timestamp_us = (uint32_t) (ts.tv_nsec / 1000) & 0x000FFFFF;
 
 	struct udphdr *udp = get_udp_header(ip_inner, inner_packet_len);
-	int payloadlen = ntohs(udp->uh_ulen) - sizeof(struct icmp);
+	assert(udp);
 	fs_add_uint64(fs, "sport", ntohs(udp->uh_sport));
 	fs_add_uint64(fs, "dport", ntohs(udp->uh_dport));
 	fs_add_uint64(fs, "udp_pkt_size", ntohs(udp->uh_ulen));
 
-
-	// parse sent time from response
-	uint16_t udp_len = ntohs(udp->uh_ulen) - sizeof(struct udphdr) - 2;
-
-	if (udp_len > 4095){
-		log_debug("udp_multipath", "quoted UDP len from %s is >4095 (%i), we can't have sent it",
-			  inet_ntoa(ip_hdr->ip_src), udp_len);
+	// the UDP length encodes: 2 payload bytes + (MAC index << 7 | 7 bits of
+	// seconds). Computed in int so a bogus short length cannot wrap around.
+	int enc_len = (int) ntohs(udp->uh_ulen) - (int) sizeof(struct udphdr) - 2;
+	if (enc_len < 0 || enc_len > 4095) {
+		log_debug("udp_multipath", "quoted UDP len from %s is invalid (%i), we can't have sent it",
+			  inet_ntoa(ip_hdr->ip_src), enc_len);
 		fs_add_unsuccess(fs);
-	} else {
-
-		uint32_t high_usec = ((uint32_t) (ntohs(udp->uh_sport) & 0xF000)) << 4;
-
-		uint16_t original_sum = udp->uh_sum;
-		if (payloadlen > 2)
-			original_sum += (payloadlen - 2) << 16;
-		if (udp->uh_sum == 0xffff) {
-			original_sum = (payloadlen - 2) << 16;
-		}
-		uint32_t sent_timestamp_us = high_usec | (uint32_t) original_sum;
-		uint32_t sent_timestamp_ts = (uint32_t) udp_len & 0x007f;
-
-		uint32_t rtt_us = (recv_timestamp_ts - sent_timestamp_ts) * 1000000
-				  + (recv_timestamp_us - sent_timestamp_us);
-
-		int is_proxy = 0;
-
-		//Check if a proxy is responding instead of the original host
-		if (ip_hdr->ip_src.s_addr != ip_inner->ip_dst.s_addr) {
-			is_proxy = 1;
-		}
-//		char *outter_prefix = get_prefix_from_ip(ip_hdr->ip_src.s_addr);
-		// get_prefix_from_ip uses inet_ntoa internally, which demands network byte order
-		char *inner_prefix = get_prefix_from_ip(ip_inner->ip_dst.s_addr);
-		char **macs;
-		hashmap_get(hm, inner_prefix, (any_t *) &macs);
-
-		//select mac address from mac address list based on mac_index in ack num
-		int pos = (int) ((udp_len) & 0x0F80) >> 7;
-		char *dst_macStr = macs[pos];
-
-		int num_macs = 0;
-		while (macs[num_macs] != NULL) {
-			++num_macs;
-		}
-		if (pos > (num_macs - 1)) {
-			log_debug("udp_multipath", "dst %.*s has no MAC address for index %i",
-				  strlen(inner_prefix), inner_prefix, pos);
-			fs_add_unsuccess(fs);
-		}else {
-			fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
-			fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
-			fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
-			fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
-			fs_add_uint64(fs, "rtt_us", rtt_us);
-			fs_add_string(fs, "eth_sent_payload_dst", dst_macStr, 0);
-			if (is_proxy) {
-				fs_add_constchar(fs, "classification", "icmp-proxy");
-			} else {
-				fs_add_constchar(fs, "classification", "icmp");
-			}
-			fs_add_bool(fs, "success", 1);
-
-			fs_add_null(fs, "data");
-			fs_populate_icmp_from_iphdr(ip_hdr, len, fs);
-		}
-		free(inner_prefix);
+		return;
 	}
+
+	char *inner_prefix = get_prefix_from_ip(ip_inner->ip_dst.s_addr);
+	char **macs = NULL;
+	hashmap_get(hm, inner_prefix, (any_t *) &macs);
+	int num_macs = 0;
+	while (macs && macs[num_macs] != NULL) {
+		++num_macs;
+	}
+	int pos = (enc_len & 0x0F80) >> 7;
+	if (pos >= num_macs) {
+		log_debug("udp_multipath", "dst %s has no MAC address for index %i",
+			  inner_prefix, pos);
+		free(inner_prefix);
+		fs_add_unsuccess(fs);
+		return;
+	}
+	free(inner_prefix);
+
+	// bits 16-19 of the send microseconds are in the top nibble of the
+	// source port, bits 0-15 are the (crafted) UDP checksum. A crafted
+	// checksum of 0 is sent as 0xFFFF (0 means "no checksum").
+	uint32_t high_usec = ((uint32_t) (ntohs(udp->uh_sport) & 0xF000)) << 4;
+	uint16_t low_usec = udp->uh_sum == 0xFFFF ? 0 : udp->uh_sum;
+	uint32_t sent_timestamp_us = high_usec | low_usec;
+	uint32_t sent_timestamp_ts = (uint32_t) enc_len & 0x007F;
+	uint32_t rtt_us = multipath_rtt_us(sent_timestamp_ts, sent_timestamp_us,
+					   recv_timestamp_ts, recv_timestamp_us,
+					   0x7F);
+
+	fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
+	fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
+	fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
+	fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
+	fs_add_uint64(fs, "rtt_us", rtt_us);
+	fs_add_string(fs, "eth_sent_payload_dst", macs[pos], 0);
+	// a proxy (or the path) answered instead of the original host
+	if (ip_hdr->ip_src.s_addr != ip_inner->ip_dst.s_addr) {
+		fs_add_constchar(fs, "classification", "icmp-proxy");
+	} else {
+		fs_add_constchar(fs, "classification", "icmp");
+	}
+	fs_add_bool(fs, "success", 1);
+	fs_add_null(fs, "data");
+	fs_populate_icmp_from_iphdr(ip_hdr, len, fs);
 }
 
 int udp_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	UNUSED uint32_t *src_ip, UNUSED uint32_t *validation,
-	UNUSED const struct port_conf *ports)
+	const struct port_conf *ports)
 {
 	if (ip_hdr->ip_p != IPPROTO_ICMP) {
 		return PACKET_INVALID;
@@ -505,7 +483,9 @@ int udp_multipath_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	if ((sport & 0x0FFF) != (val & 0x0FFF)) {
 		return PACKET_INVALID;
 	}
-	if (!custom_check_dst_port(dport)) {
+	// the quoted destination port must be one of the scanned target ports
+	// (the source port carries validation bits + time, not a port range)
+	if (!check_src_port(dport, ports)) {
 		return PACKET_INVALID;
 	}
 	return PACKET_VALID;
