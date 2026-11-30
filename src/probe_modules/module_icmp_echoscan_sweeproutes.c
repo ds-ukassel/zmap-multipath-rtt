@@ -510,7 +510,7 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
 			return PACKET_INVALID;
 		}
 		struct icmp *icmp_inner =
-			(struct icmp *) ((char *) ip_inner + 4 * ip_hdr->ip_hl);
+			(struct icmp *) ((char *) ip_inner + 4 * ip_inner->ip_hl);
 		// Regenerate validation and icmp id based off inner payload
 		icmp_idnum = icmp_inner->icmp_id;
 		icmp_seqnum = icmp_inner->icmp_seq;
@@ -529,7 +529,7 @@ static int icmp_validate_packet(const struct ip *ip_hdr, uint32_t len,
 	return PACKET_VALID;
 }
 
-static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
+static void icmp_echo_process_packet(const u_char *packet, uint32_t len,
 				     fieldset_t *fs,
 				     UNUSED uint32_t *validation,
 				     struct timespec ts) {
@@ -540,8 +540,26 @@ static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
 	struct icmp_payload_for_rtt *payload =
 		(struct icmp_payload_for_rtt *) (((char *) icmp_hdr) + 8);
 
-	char * egress_eth = make_eth_str(payload->ether_dhost);
-	fs_add_string(fs, "eth_sent_payload_dst", egress_eth, 1);
+	// Our timestamp/MAC payload is only present in echo replies, and only if
+	// the reply was not truncated. For ICMP errors (unreachable, time
+	// exceeded, ...) the bytes after the ICMP header are the quoted IP header
+	// of the probe, so decoding them as our payload yields garbage RTTs.
+	// Bound by both the captured length and the IP total length.
+	uint32_t ip_len = len - sizeof(struct ether_header);
+	if (ntohs(ip_hdr->ip_len) < ip_len) {
+		ip_len = ntohs(ip_hdr->ip_len);
+	}
+	uint32_t hdrs_len = 4 * ip_hdr->ip_hl + ICMP_MINLEN;
+	int is_echoreply = icmp_hdr->icmp_type == ICMP_ECHOREPLY;
+	int has_payload = is_echoreply && ip_len >= hdrs_len &&
+			  ip_len - hdrs_len >= sizeof(struct icmp_payload_for_rtt);
+
+	if (has_payload) {
+		fs_add_string(fs, "eth_sent_payload_dst",
+			      make_eth_str(payload->ether_dhost), 1);
+	} else {
+		fs_add_null(fs, "eth_sent_payload_dst");
+	}
 	fs_add_string(fs, "ether_shost", make_eth_str(eth_header->ether_shost), 1);
 	fs_add_string(fs, "ether_dhost", make_eth_str(eth_header->ether_dhost), 1);
 
@@ -550,24 +568,42 @@ static void icmp_echo_process_packet(const u_char *packet, UNUSED uint32_t len,
 	fs_add_uint64(fs, "icmp_id", ntohs(icmp_hdr->icmp_id));
 	fs_add_uint64(fs, "seq", ntohs(icmp_hdr->icmp_seq));
 
-	uint64_t sent_timestamp_ts = (uint64_t) payload->sent_tv_sec;
-	uint64_t sent_timestamp_us = (uint64_t) payload->sent_tv_usec;
 	uint64_t recv_timestamp_ts = (uint64_t) ts.tv_sec;
 	uint64_t recv_timestamp_us = (uint64_t) ts.tv_nsec / 1000;
-	uint64_t rtt_us = (recv_timestamp_ts * 1000000 + recv_timestamp_us) -
-			  (sent_timestamp_ts * 1000000 + sent_timestamp_us);
-
-	fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
-	fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
-	fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
-	fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
-	fs_add_uint64(fs, "rtt_us", rtt_us);
-	fs_add_uint64(fs, "dst_raw", (uint64_t) payload->dst);
+	if (has_payload) {
+		uint64_t sent_timestamp_ts = (uint64_t) payload->sent_tv_sec;
+		uint64_t sent_timestamp_us = (uint64_t) payload->sent_tv_usec;
+		fs_add_uint64(fs, "sent_timestamp_ts", sent_timestamp_ts);
+		fs_add_uint64(fs, "sent_timestamp_us", sent_timestamp_us);
+		fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
+		fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
+		uint64_t sent = sent_timestamp_ts * 1000000 + sent_timestamp_us;
+		uint64_t recv = recv_timestamp_ts * 1000000 + recv_timestamp_us;
+		if (recv >= sent) {
+			fs_add_uint64(fs, "rtt_us", recv - sent);
+		} else {
+			// payload was modified on the way back
+			fs_add_null(fs, "rtt_us");
+		}
+		fs_add_uint64(fs, "dst_raw", (uint64_t) payload->dst);
+	} else {
+		fs_add_null(fs, "sent_timestamp_ts");
+		fs_add_null(fs, "sent_timestamp_us");
+		fs_add_uint64(fs, "recv_timestamp_ts", recv_timestamp_ts);
+		fs_add_uint64(fs, "recv_timestamp_us", recv_timestamp_us);
+		fs_add_null(fs, "rtt_us");
+		fs_add_null(fs, "dst_raw");
+	}
 
 	switch (icmp_hdr->icmp_type) {
 		case ICMP_ECHOREPLY:
-			fs_add_string(fs, "classification", (char *) "echoreply", 0);
-			fs_add_uint64(fs, "success", 1);
+			if (has_payload) {
+				fs_add_string(fs, "classification", (char *) "echoreply", 0);
+				fs_add_uint64(fs, "success", 1);
+			} else {
+				fs_add_string(fs, "classification", (char *) "echoreply-truncated", 0);
+				fs_add_uint64(fs, "success", 0);
+			}
 			break;
 		case ICMP_UNREACH:
 			fs_add_string(fs, "classification", (char *) "unreach", 0);

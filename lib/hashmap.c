@@ -258,7 +258,7 @@ int hashmap_rehash(map_t in){
 /*
  * Add a pointer to the hashmap with some key
  */
-hashmap_put(map_t in, char* key, any_t value){
+int hashmap_put(map_t in, char* key, any_t value){
     int index;
     hashmap_map* m;
 

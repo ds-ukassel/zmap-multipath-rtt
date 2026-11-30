@@ -39,3 +39,19 @@ src/ztests
 ZMAP\.cbp
 
 *.ggo
+
+# Out-of-tree CMake build directories (manual and CLion-generated)
+/build/
+cmake-build-*/
+
+# IDEs / tools
+.idea/
+.vscode/
+__pycache__/
+
+# Local experiment inputs and outputs (scripts stay tracked)
+/results.csv
+/macmap.csv
+/whitelist.conf
+/zmap_run_command.txt
+/ping-experiments/*.txt
